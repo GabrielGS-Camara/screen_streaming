@@ -77,15 +77,10 @@ body {
 }
 
 .brand-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--color-accent-gradient);
-  box-shadow: 0 0 16px rgba(124, 108, 240, 0.55);
-  color: #fff;
+  display: block;
+  width: 28px;
+  height: 28px;
+  filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.35));
 }
 
 .brand-name {

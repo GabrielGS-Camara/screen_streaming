@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Assistir — Screen Streaming</title>
+    <link rel="icon" href="./assets/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./player.css" />
     <style>
       :root { --radius-lg: 16px; }
@@ -25,7 +26,7 @@
         padding: 12px 20px; border-bottom: 1px solid rgba(178, 168, 255, 0.18);
       }
       .brand { font-weight: 600; display: flex; align-items: center; gap: 10px; }
-      .mark { width: 24px; height: 24px; border-radius: 8px; background: linear-gradient(135deg, #9587ff, #5b7cf0); }
+      .mark { display: block; width: 26px; height: 26px; }
       .status { margin-left: auto; color: #a49dc9; }
       main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; }
       .join {
@@ -56,7 +57,7 @@
   </head>
   <body>
     <header>
-      <div class="brand"><span class="mark"></span> Screen Streaming</div>
+      <div class="brand"><img class="mark" src="./assets/logo.svg" alt="" width="26" height="26" /> Screen Streaming</div>
       <span class="status" id="status"></span>
       <button class="leave" id="leave" hidden>Sair</button>
     </header>

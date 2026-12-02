@@ -207,6 +207,11 @@ Arquivo: `src-tauri/src/net.rs`.
 
 ### 1.9 Outras novidades
 
+- **Logo novo ("Fluidez")**: um "play" com rastro de velocidade, em ciano e
+  anil sobre grafite, que lembra os 60 fps. Substitui o ícone padrão do
+  Tauri no instalador, na janela, na barra de tarefas e na bandeja, e aparece
+  no cabeçalho do app e na página `viewer.html`. A fonte vetorial fica em
+  `src-tauri/icons/icon-source.svg` (os PNG/ICO saem dela com `npx tauri icon`).
 - **Mini tutorial "Como usar"** (`src/js/tutorial.js`). Abre sozinho na
   primeira vez que o app é aberto depois de instalado: 5 dicas curtas, em
   linguagem simples, sobre transmitir, assistir, tela cheia e som, e o que
