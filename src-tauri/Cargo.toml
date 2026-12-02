@@ -35,7 +35,14 @@ async-trait = "0.1"
 openh264 = "0.9"
 rand = "0.10"
 ffmpeg-next = "9"
-tokio-tungstenite = "0.24"
+# `native-tls`: wss:// to the public pairing brokers (see relay.rs) through
+# Windows' own TLS stack (SChannel), no extra crypto library to ship.
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+# Pairing messages travel through public servers, so they're encrypted
+# with a key derived from the pairing code (see relay.rs).
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+sha2 = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 local-ip-address = "0.6"
 bytes = "1"
@@ -47,15 +54,28 @@ bytes = "1"
 audiopus = "0.2"
 audiopus_sys = { version = "0.2", features = ["static"] }
 wasapi = "0.24"
-# Only for `SetThreadPriority` (the opt-in "boost_performance" quality
-# toggle, see quality.rs) — already a transitive dependency via `wasapi`
-# and friends, this just names the exact feature we call directly.
-windows = { version = "0.61", features = ["Win32_System_Threading"] }
-# Not just a dev-dependency: the app embeds and runs this itself (see
-# session::spawn_local_signaling_server) so a broadcaster never needs to
-# separately run `signaling-server` in a terminal — matches the product
-# requirement of not needing to "create a server" like Discord does.
-signaling-server = { path = "../signaling-server" }
+# Direct3D 11 video processor (GPU color conversion + scaling of captured
+# frames, see gpu.rs), thread/timer priority, and ShellExecute (firewall
+# helper). Same major version `windows-capture` uses, so its
+# `ID3D11Texture2D`/`ID3D11Device` types are the exact same Rust types as
+# ours and can be passed straight through.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Opens the media ports on the home router automatically (UPnP), so a
+# viewer on a strict network can still reach the broadcaster directly.
+igd-next = { version = "0.16", features = ["aio_tokio"] }
+# Stops a second copy of the app from starting (it would fight the first
+# one for the signaling/discovery ports) — focuses the existing window.
+tauri-plugin-single-instance = "2"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

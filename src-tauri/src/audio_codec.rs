@@ -1,16 +1,19 @@
-//! Opus encode/decode, via the `audiopus` crate — a safe wrapper over the
-//! real reference `libopus` C library (`audiopus_sys`, built with the
-//! `static` feature: compiled from source at build time and linked
-//! directly into the exe, no `opus.dll`/etc. to distribute — see
-//! Cargo.toml's comment for why, and CLAUDE_SESSIONS.md for the FFmpeg DLL
-//! problem this deliberately avoids repeating for audio).
+//! Opus encoding, via the `audiopus` crate — a safe wrapper over the real
+//! reference `libopus` C library (`audiopus_sys`, built with the `static`
+//! feature: compiled from source and linked into the exe, no DLL to ship).
+//!
+//! Decoding now happens in the viewer's browser engine (native WebRTC), so
+//! only the encoder is part of the app.
 
-use audiopus::coder::{Decoder as OpusDecoder, Encoder as OpusEncoder};
-use audiopus::{Application, Channels, SampleRate};
-
-use crate::audio_capture::{CHANNELS, FRAME_SAMPLES_PER_CHANNEL};
+use audiopus::coder::Encoder as OpusEncoder;
+use audiopus::{Application, Bitrate, Channels, SampleRate};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// 160 kbit/s stereo: transparent for music, game audio and anime/movie
+/// soundtracks (Opus' own default for stereo is much lower, tuned for
+/// voice calls).
+pub const OPUS_BITRATE: i32 = 160_000;
 
 /// Encodes fixed-size PCM chunks (see `audio_capture::FRAME_SAMPLES_PER_CHANNEL`)
 /// into Opus packets, one packet per chunk.
@@ -20,72 +23,43 @@ pub struct AudioEncoder {
 
 impl AudioEncoder {
     pub fn new() -> Result<Self, BoxError> {
-        let encoder = OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)?;
+        let mut encoder = OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)?;
+        encoder.set_bitrate(Bitrate::BitsPerSecond(OPUS_BITRATE))?;
+        // In-band forward error correction: a lost packet can be partially
+        // rebuilt from the next one instead of becoming a click/gap.
+        encoder.set_inband_fec(true)?;
+        encoder.set_packet_loss_perc(5)?;
         Ok(Self { encoder })
     }
 
-    /// Encodes one `FRAME_SAMPLES_PER_CHANNEL`-per-channel chunk of
-    /// interleaved i16 PCM into one Opus packet.
+    /// Encodes one chunk of interleaved i16 PCM into one Opus packet.
     pub fn encode(&self, pcm: &[i16]) -> Result<Vec<u8>, BoxError> {
-        // Opus packets are always well under 4000 bytes in practice (the
-        // reference encoder itself won't produce more for any valid
-        // input/bitrate combination).
         let mut output = [0u8; 4000];
         let len = self.encoder.encode(pcm, &mut output)?;
         Ok(output[..len].to_vec())
     }
 }
 
-/// Decodes Opus packets back into interleaved i16 PCM — the watch side of
-/// `audio_preview.rs`'s pipeline.
-pub struct AudioDecoder {
-    decoder: OpusDecoder,
-}
-
-impl AudioDecoder {
-    pub fn new() -> Result<Self, BoxError> {
-        let decoder = OpusDecoder::new(SampleRate::Hz48000, Channels::Stereo)?;
-        Ok(Self { decoder })
-    }
-
-    /// Decodes one Opus packet into interleaved i16 PCM. Sized generously
-    /// above `FRAME_SAMPLES_PER_CHANNEL` — Opus itself decides how many
-    /// samples come out based on what's actually in the packet, this just
-    /// has to be large enough to never truncate a real one.
-    pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<i16>, BoxError> {
-        let mut output = vec![0i16; FRAME_SAMPLES_PER_CHANNEL * CHANNELS * 6];
-        let samples_per_channel = self.decoder.decode(Some(packet), output.as_mut_slice(), false)?;
-        output.truncate(samples_per_channel * CHANNELS);
-        Ok(output)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio_capture::{CHANNELS, FRAME_SAMPLES_PER_CHANNEL};
+    use audiopus::coder::Decoder as OpusDecoder;
 
-    /// Real encode + decode round trip (no mocking) — proves the
-    /// statically-linked libopus actually works end-to-end on this
-    /// machine, independent of any audio hardware.
+    /// Real encode + decode round trip — proves the statically-linked
+    /// libopus works, independent of any audio hardware.
     #[test]
     fn encodes_and_decodes_a_real_tone_round_trip() {
         let samples_total = FRAME_SAMPLES_PER_CHANNEL * CHANNELS;
-        // A real (not silent) synthetic tone — all-zero input is too easy a
-        // case, Opus could special-case silence.
-        let pcm: Vec<i16> = (0..samples_total)
-            .map(|i| ((i as f32 * 0.05).sin() * 10_000.0) as i16)
-            .collect();
+        let pcm: Vec<i16> = (0..samples_total).map(|i| ((i as f32 * 0.05).sin() * 10_000.0) as i16).collect();
 
         let encoder = AudioEncoder::new().expect("failed to create Opus encoder");
         let packet = encoder.encode(&pcm).expect("encode failed");
-        assert!(!packet.is_empty(), "expected a non-empty Opus packet");
+        assert!(!packet.is_empty());
 
-        let mut decoder = AudioDecoder::new().expect("failed to create Opus decoder");
-        let decoded = decoder.decode(&packet).expect("decode failed");
-        assert_eq!(
-            decoded.len(),
-            samples_total,
-            "expected the decoded frame to have the same sample count as the input"
-        );
+        let mut decoder = OpusDecoder::new(SampleRate::Hz48000, Channels::Stereo).unwrap();
+        let mut output = vec![0i16; samples_total * 6];
+        let n = decoder.decode(Some(&packet[..]), &mut output[..], false).unwrap();
+        assert_eq!(n, FRAME_SAMPLES_PER_CHANNEL);
     }
 }

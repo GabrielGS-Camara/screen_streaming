@@ -1,26 +1,26 @@
 # Screen Streaming
 
-Aplicativo Windows leve para transmitir a tela (ou uma janela específica) entre
-computadores, com foco em baixíssimo overhead — não pode pesar o PC durante o
-uso (ex: jogos rodando ao mesmo tempo).
+Aplicativo Windows para transmitir a tela (ou uma janela específica) para
+outras pessoas pela internet — feito para jogos, animes e filmes: 1080p a 60
+fps, com o vídeo indo direto de um PC para o outro. Para conectar, basta um
+código de 8 caracteres (letras e números).
+
+> O que mudou na reformulação (novo / alterado / removido): veja
+> [docs/MUDANCAS.md](docs/MUDANCAS.md).
 
 ## Funcionalidades
 
 - Capturar a **tela inteira** ou **uma janela específica**.
-- Qualidade ajustável: **resolução** (144p a 2160p/4K), **FPS** (15/30/60/120
-  ou **Ilimitado**) e uma **otimização extra de FPS** opcional (prioriza a
-  transmissão no processador — pode pesar mais em outros programas, por isso
-  é opt-in).
-- **Áudio do sistema** opcional, transmitido via Opus.
-- **Vários espectadores** assistindo ao mesmo tempo com o mesmo código —
-  número máximo configurável (1/2/5/10 ou **Ilimitado**), com contagem de
-  quem está assistindo em tempo real.
-- **Aplicar alterações** de qualidade/fonte sem derrubar quem já está
-  assistindo (não precisa reconectar).
-- **Tela cheia** para quem está assistindo.
-- Não precisa hospedar/configurar nenhum servidor à parte — quem transmite já
-  sobe um servidor de sinalização embutido automaticamente, só compartilha um
-  endereço e um código.
+- Qualidade fixa e alta: **1080p a 60 fps**, taxa automática (até ~19 Mbit/s)
+  que se adapta sozinha à internet de cada espectador.
+- **Som do computador** opcional (Opus estéreo).
+- **Vários espectadores** com o mesmo código, com limite configurável e lista
+  de quem está assistindo (com a qualidade da conexão de cada um).
+- **Conexão só com o código**, de qualquer rede — sem IP, porta, servidor ou
+  configuração de roteador.
+- **Aplicar alterações** (fonte/som) sem derrubar quem está assistindo.
+- Player com **tela cheia**, volume, modo "Fluidez"/"Baixo atraso",
+  estatísticas e reconexão automática.
 
 ## Instalação
 
@@ -29,11 +29,11 @@ desenvolvimento mais abaixo, que só valem para quem for compilar o
 código-fonte):
 
 - Windows 10/11.
-- GPU com suporte a encoding de H.264 por hardware (NVIDIA NVENC, AMD AMF,
-  Intel QuickSync, ou o encoder genérico do Media Foundation do próprio
-  Windows como último recurso) — hoje não existe um caminho de encoding por
-  software na transmissão real, só o de hardware. Praticamente qualquer PC
-  Windows 10/11 recente atende isso, mesmo sem placa de vídeo dedicada.
+- Internet nos dois computadores.
+- Para transmitir: de preferência uma GPU com encoder H.264 (NVIDIA NVENC,
+  AMD AMF, Intel QuickSync ou o do próprio Windows) — praticamente qualquer PC
+  Windows 10/11 recente, mesmo sem placa de vídeo dedicada. Sem isso, o app
+  usa um codificador por software (mais pesado para o processador).
 
 Passo a passo:
 
@@ -62,56 +62,47 @@ Passo a passo:
 ### Transmitir sua tela
 
 1. Abra o app na aba **Transmitir**.
-2. Em **Fonte**, escolha "Tela inteira" ou "Uma janela específica" (busque
-   pelo nome da janela/programa na lista).
-3. Em **Qualidade**, ajuste resolução, FPS (ou "Ilimitado (se o computador
-   aguentar)"), a "Otimização extra de FPS" se quiser espremer mais
-   performance mesmo pesando mais no PC, e se quer transmitir o áudio do
-   sistema também.
-4. Escolha o **número máximo de espectadores** (um número fixo, ou
-   "Ilimitado").
-5. Clique em **Iniciar transmissão**. A tela vai mostrar um ou mais
-   **endereços** (um por interface de rede desta máquina) e um **código de
-   pareamento**.
-6. Compartilhe o **endereço** e o **código** com quem for assistir — os dois
-   são necessários (ver "Requisitos de rede" abaixo).
-7. Assim que a primeira pessoa conectar, a transmissão começa de verdade.
-   Outras pessoas podem entrar com o mesmo código depois, até o limite
-   escolhido. Pode mudar qualquer configuração de qualidade a qualquer
-   momento e clicar em **Aplicar alterações** sem que quem já está assistindo
-   precise reconectar.
-8. **Parar transmissão** encerra para todo mundo que estiver assistindo.
+2. Escolha "Tela inteira" ou "Uma janela" (busque pelo nome na lista).
+3. Deixe "Transmitir o som do computador" ligado se quiser enviar o som.
+4. Se quiser, limite o **número máximo de espectadores**.
+5. Clique em **Iniciar transmissão** e passe o **código de 8 caracteres** que
+   aparece para quem vai assistir (botão "Copiar código").
+6. A captura começa quando a primeira pessoa conecta. Pode trocar a fonte ou o
+   som e clicar em **Aplicar alterações** sem que ninguém precise reconectar.
+7. **Parar transmissão** encerra para todo mundo.
 
 ### Assistir a uma transmissão
 
-1. Peça a quem for transmitir o **endereço do servidor** (`ws://IP:9876`) e o
-   **código de pareamento**.
-2. Na aba **Assistir**, cole os dois em "Servidor de sinalização" e "Código
-   de pareamento" e clique em **Conectar**.
-3. Use **Tela cheia** para acompanhar, e o controle de **volume** se a
-   transmissão tiver áudio.
-4. **Sair** encerra sua conexão (a transmissão continua normalmente para
-   quem mais estiver assistindo).
+1. Na aba **Assistir**, digite o código que recebeu (maiúsculas ou minúsculas,
+   com ou sem espaço) e clique em **Assistir**.
+2. Atalhos: **F** tela cheia (Esc sai) · **M** mudo · **↑/↓** volume ·
+   **S** estatísticas · duplo clique: tela cheia.
+3. **Sair** encerra só a sua conexão.
 
-### Requisitos de rede
+### Se não conectar
 
-As duas máquinas precisam conseguir se alcançar pelo endereço mostrado —
-mesma rede local, uma VPN tipo Radmin/Hamachi/Tailscale, ou
-port-forward/IP público. Na primeira vez que a transmissão aceitar uma
-conexão de outra máquina, o Firewall do Windows pode pedir permissão — é
-preciso permitir, senão quem estiver em outra máquina não consegue
-conectar. O código de pareamento (6 dígitos) é o controle de acesso real:
-só quem recebe endereço **e** código consegue entrar numa transmissão.
+- Na primeira transmissão o Windows pode pedir permissão no Firewall —
+  permita (ou use o botão "Liberar no firewall" que o app mostra).
+- Em redes muito restritas dos dois lados (CGNAT de operadora, rede de
+  empresa/faculdade), instalem nos dois computadores uma VPN gratuita como
+  **Radmin VPN**, **ZeroTier** ou **Tailscale** — o app usa ela sozinho.
+- Não transmita e assista com som no mesmo computador: o som tocado é
+  capturado de novo (eco). O player já começa mudo nesse caso.
 
-## Stack
+## Como funciona
 
-- **Backend:** Rust (via [Tauri](https://tauri.app)) — captura de tela e
-  codificação de vídeo com o mínimo de overhead possível.
-- **UI:** HTML/CSS/JS, renderizada pelo WebView2 (nenhum Chromium embutido).
-- **Transporte:** WebRTC (P2P, sem a tela passar por nenhum servidor), com
-  servidor STUN público para funcionar tanto em rede local quanto pela
-  internet, e um servidor de sinalização (troca inicial de conexão) embutido
-  no próprio app de quem transmite.
+- **Backend:** Rust (via [Tauri](https://tauri.app)). Captura com Windows
+  Graphics Capture, conversão de imagem na GPU (Direct3D 11), H.264 por
+  hardware (NVENC/AMF/QuickSync/Media Foundation, com openh264 de reserva),
+  áudio do sistema por WASAPI + Opus.
+- **Transporte:** WebRTC — o vídeo vai direto de um PC para o outro (STUN,
+  IPv6, UPnP). Quem assiste usa o WebRTC nativo do WebView2 (decodificação na
+  GPU, buffer anti-engasgo, recuperação de perdas).
+- **Pareamento:** o código de 8 caracteres vira o nome de uma sala e uma chave de
+  criptografia; os dois PCs trocam os dados de conexão (criptografados) por
+  três servidores MQTT públicos ao mesmo tempo. Detalhes em
+  `src-tauri/src/relay.rs`.
+- **UI:** HTML/CSS/JS no WebView2.
 
 ## Desenvolvimento
 
@@ -149,9 +140,11 @@ npm install
 npm run tauri dev
 ```
 
-Testes: `cargo test` (dentro de `src-tauri/` ou `signaling-server/`) roda os
-testes rápidos/mockados; `cargo test -- --ignored --nocapture` roda os
-testes reais, que precisam de tela/GPU/rede de verdade.
+Testes: `cargo test` (dentro de `src-tauri/`) roda os testes rápidos;
+`cargo test -- --ignored --nocapture` roda os testes reais, que precisam de
+tela/GPU/rede de verdade (entre eles, o pareamento pelos servidores públicos
+e uma transmissão de ponta a ponta — `SS_E2E_SECS` define a duração,
+`SS_E2E_AUDIO=1` liga o som).
 
 Build do instalador (Windows, NSIS): `npm run build` (equivalente a
 `npm run tauri build`) — gera o instalador em

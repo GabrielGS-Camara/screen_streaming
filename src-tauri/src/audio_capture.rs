@@ -29,6 +29,10 @@ const FRAME_SAMPLES_TOTAL: usize = FRAME_SAMPLES_PER_CHANNEL * CHANNELS;
 /// worth (`FRAME_SAMPLES_PER_CHANNEL` samples per channel).
 pub struct CapturedAudio {
     pub samples: Vec<i16>,
+    /// Position of this chunk's first sample (per channel) since capture
+    /// started — becomes the RTP timestamp, so a chunk dropped because the
+    /// encoder was momentarily busy doesn't shift everything after it.
+    pub start_sample: u64,
 }
 
 /// One playback device that can be captured from — `id` is what
@@ -114,31 +118,50 @@ pub fn capture_system_audio_until_stopped(
 
     audio_client.start_stream()?;
 
+    // WASAPI loopback delivers *nothing* while the system is silent. Left
+    // alone, that makes the audio timeline stop and restart, so the viewer
+    // drifts out of sync with the video after every pause. Fill those gaps
+    // with silence so the stream always advances at exactly real time.
+    let started = std::time::Instant::now();
+    let mut emitted_samples: u64 = 0;
+    let send = |samples: Vec<i16>, emitted: &mut u64| -> bool {
+        let start_sample = *emitted;
+        *emitted += FRAME_SAMPLES_PER_CHANNEL as u64;
+        !matches!(
+            tx.try_send(CapturedAudio { samples, start_sample }),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        )
+    };
+
     while !stop.load(Ordering::Relaxed) {
         capture_client.read_from_device_to_deque(&mut byte_queue)?;
 
         while byte_queue.len() >= chunk_bytes {
-            let bytes: Vec<u8> = byte_queue.drain(..chunk_bytes).collect();
-            let samples: Vec<i16> = bytes
+            let samples: Vec<i16> = byte_queue
+                .drain(..chunk_bytes)
+                .collect::<Vec<u8>>()
                 .chunks_exact(2)
                 .map(|b| i16::from_le_bytes([b[0], b[1]]))
                 .collect();
             debug_assert_eq!(samples.len(), FRAME_SAMPLES_TOTAL);
-
-            match tx.try_send(CapturedAudio { samples }) {
-                Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                    let _ = audio_client.stop_stream();
-                    return Ok(());
-                }
+            if !send(samples, &mut emitted_samples) {
+                let _ = audio_client.stop_stream();
+                return Ok(());
             }
         }
 
-        // 1s timeout: generous compared to the 10-20ms device period, just
-        // enough to notice a stalled device instead of blocking forever.
-        if h_event.wait_for_event(1000).is_err() {
-            break;
+        let expected = (started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
+        // More than three frames behind real time: the device is idle.
+        while expected > emitted_samples + 3 * FRAME_SAMPLES_PER_CHANNEL as u64 {
+            if !send(vec![0; FRAME_SAMPLES_TOTAL], &mut emitted_samples) {
+                let _ = audio_client.stop_stream();
+                return Ok(());
+            }
         }
+
+        // Short timeout so silence gaps are filled promptly; a real device
+        // period is 3-10 ms, so this only matters while nothing plays.
+        let _ = h_event.wait_for_event(20);
     }
 
     let _ = audio_client.stop_stream();

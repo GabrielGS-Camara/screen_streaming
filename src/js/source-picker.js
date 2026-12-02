@@ -1,101 +1,115 @@
-// The "Fonte" card, shared by the Transmitir tab: whole monitor vs. one
-// specific window, with a filterable list fed by the real
-// `list_capturable_windows` command. `selectedWindowTitle` is the small
-// bit of state broadcast.js also needs (to know what to send when
-// starting/applying) — read it via `getSelectedSource()` rather than
-// reaching into this module's internals.
+// "O que transmitir": whole monitor (with a picker when there are several)
+// or one specific window. Windows are identified by their handle (HWND),
+// not by title — titles change all the time (browser tabs, players showing
+// the episode name, games showing FPS), which made the old title-based
+// selection lose the window mid-broadcast.
 import { invoke } from "./tauri.js";
 
-let selectedWindowTitle = "";
+let monitors = [];
+let windows = [];
+let selectedHwnd = null;
+let onChange = () => {};
 
-export function getSelectedSource() {
-  const type = document.querySelector('input[name="source-type"]:checked').value;
-  if (type === "window") {
-    return { type, title: selectedWindowTitle };
-  }
-  return { type };
+const $ = (id) => document.getElementById(id);
+
+function sourceType() {
+  return document.querySelector('input[name="source-type"]:checked')?.value ?? "monitor";
 }
 
-export function setupSourcePicker() {
-  const windowPicker = document.querySelector("#window-picker");
-  const windowList = document.querySelector("#window-list");
-  const windowFilter = document.querySelector("#window-filter");
-  const refreshButton = document.querySelector("#refresh-windows");
-  const sourceRadios = document.querySelectorAll('input[name="source-type"]');
-  let windows = [];
-  let loaded = false;
-
-  function renderWindowList() {
-    const query = windowFilter.value.trim().toLowerCase();
-    const matches = query
-      ? windows.filter(
-          (w) => w.title.toLowerCase().includes(query) || w.process_name.toLowerCase().includes(query),
-        )
-      : windows;
-
-    windowList.innerHTML = "";
-    if (matches.length === 0) {
-      windowList.innerHTML = `<p class="card-hint">${loaded ? "Nenhuma janela encontrada." : "Carregando janelas…"}</p>`;
-      return;
-    }
-
-    for (const win of matches) {
-      const option = document.createElement("button");
-      option.type = "button";
-      option.className = "window-option";
-      option.setAttribute("role", "radio");
-      option.setAttribute("aria-checked", String(win.title === selectedWindowTitle));
-      option.classList.toggle("is-selected", win.title === selectedWindowTitle);
-
-      const title = document.createElement("span");
-      title.className = "window-option-title";
-      title.textContent = win.title;
-
-      const process = document.createElement("span");
-      process.className = "window-option-process";
-      process.textContent = win.process_name;
-
-      option.append(title, process);
-      option.addEventListener("click", () => {
-        selectedWindowTitle = win.title;
-        renderWindowList();
-        document.dispatchEvent(new Event("source-selection-changed"));
-      });
-      windowList.appendChild(option);
-    }
+/** The source as the backend expects it, or null if a window is required
+ *  but none is selected. */
+export function getSource() {
+  if (sourceType() === "window") {
+    return selectedHwnd == null ? null : { type: "window", hwnd: selectedHwnd };
   }
+  return { type: "monitor", index: Number($("monitor-select").value || 0) };
+}
 
-  async function loadWindows() {
-    loaded = false;
-    renderWindowList();
-    try {
-      windows = await invoke("list_capturable_windows");
-      loaded = true;
-      if (!windows.some((w) => w.title === selectedWindowTitle)) {
-        selectedWindowTitle = windows[0]?.title ?? "";
-      }
-      renderWindowList();
-    } catch (err) {
-      loaded = true;
-      windowList.innerHTML = '<p class="card-hint">Falha ao listar janelas — veja o console.</p>';
-      console.error("list_capturable_windows failed:", err);
-    }
+export function describeSource() {
+  if (sourceType() === "window") {
+    const w = windows.find((w) => w.hwnd === selectedHwnd);
+    return w ? w.title : "janela";
   }
+  return "tela inteira";
+}
 
-  sourceRadios.forEach((radio) => {
-    radio.addEventListener("change", () => {
-      const isWindow = document.querySelector('input[name="source-type"]:checked').value === "window";
-      windowPicker.hidden = !isWindow;
-      if (isWindow && !loaded) {
-        loadWindows();
-      }
+function renderMonitors() {
+  const select = $("monitor-select");
+  const previous = select.value;
+  select.innerHTML = "";
+  for (const m of monitors) {
+    const option = document.createElement("option");
+    // index 0 means "primary" to the backend; real indices are 1-based.
+    option.value = String(m.primary ? 0 : m.index);
+    option.textContent = `${m.primary ? "Principal — " : ""}${m.name || "Monitor " + m.index} (${m.width}×${m.height}, ${m.refresh_rate} Hz)`;
+    select.appendChild(option);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+  $("monitor-picker").hidden = sourceType() !== "monitor" || monitors.length < 2;
+}
+
+function renderWindows() {
+  const list = $("window-list");
+  const filter = $("window-filter").value.trim().toLowerCase();
+  const visible = windows.filter(
+    (w) => !filter || w.title.toLowerCase().includes(filter) || w.process_name.toLowerCase().includes(filter),
+  );
+  list.innerHTML = "";
+  if (visible.length === 0) {
+    const p = document.createElement("p");
+    p.className = "card-hint";
+    p.textContent = windows.length ? "Nenhuma janela com esse nome." : "Nenhuma janela encontrada.";
+    list.appendChild(p);
+    return;
+  }
+  for (const w of visible) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "window-option" + (w.hwnd === selectedHwnd ? " is-selected" : "");
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", w.hwnd === selectedHwnd ? "true" : "false");
+    const title = document.createElement("span");
+    title.className = "window-option-title";
+    title.textContent = w.title;
+    const proc = document.createElement("span");
+    proc.className = "window-option-process";
+    proc.textContent = `${w.process_name} · ${w.width}×${w.height}`;
+    button.append(title, proc);
+    button.addEventListener("click", () => {
+      selectedHwnd = w.hwnd;
+      renderWindows();
+      onChange();
     });
-  });
+    list.appendChild(button);
+  }
+}
 
-  windowFilter.addEventListener("input", renderWindowList);
-  refreshButton.addEventListener("click", loadWindows);
+export async function refreshSources() {
+  try {
+    const sources = await invoke("list_sources");
+    monitors = sources.monitors;
+    windows = sources.windows;
+    if (selectedHwnd != null && !windows.some((w) => w.hwnd === selectedHwnd)) selectedHwnd = null;
+  } catch (err) {
+    console.error("list_sources failed:", err);
+  }
+  renderMonitors();
+  renderWindows();
+}
 
-  // Pre-load in the background so the list isn't empty the moment the user
-  // switches to "janela específica".
-  loadWindows();
+export function setupSourcePicker(changed) {
+  onChange = changed;
+  document.querySelectorAll('input[name="source-type"]').forEach((radio) =>
+    radio.addEventListener("change", () => {
+      const isWindow = sourceType() === "window";
+      $("window-picker").hidden = !isWindow;
+      renderMonitors();
+      if (isWindow) refreshSources();
+      onChange();
+    }),
+  );
+  $("monitor-select").addEventListener("change", () => onChange());
+  $("window-filter").addEventListener("input", renderWindows);
+  $("refresh-sources").addEventListener("click", refreshSources);
+  refreshSources();
 }
