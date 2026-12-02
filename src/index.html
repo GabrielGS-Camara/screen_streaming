@@ -36,10 +36,20 @@
             Assistir
           </button>
         </nav>
-        <label class="name-field" title="Aparece para quem transmite e para quem assiste">
-          <span>Seu nome</span>
-          <input type="text" id="user-name" class="text-input" maxlength="40" placeholder="Seu nome" />
-        </label>
+        <div class="header-actions">
+          <label class="name-field" title="Aparece para quem transmite e para quem assiste">
+            <span>Seu nome</span>
+            <input type="text" id="user-name" class="text-input" maxlength="40" placeholder="Seu nome" />
+          </label>
+          <button type="button" class="btn btn-ghost help-button" id="open-help" title="Como usar o app">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            Ajuda
+          </button>
+        </div>
       </header>
 
       <main class="app-main">
@@ -210,5 +220,70 @@
         </section>
       </main>
     </div>
+
+    <!-- Mini tutorial: opens by itself on the first run after installing,
+         and again from the "Ajuda" button (src/js/tutorial.js). -->
+    <dialog class="tutorial" id="tutorial" aria-labelledby="tutorial-title">
+      <div class="tutorial-head">
+        <span class="tutorial-kicker" id="tutorial-title">Como usar o Screen Streaming</span>
+        <button type="button" class="tutorial-close" id="tutorial-close" aria-label="Fechar as dicas">✕</button>
+      </div>
+
+      <div class="tutorial-step">
+        <h2>Bem-vindo!</h2>
+        <p>Com este app você <b>mostra a tela do seu computador</b> para um amigo pela internet, ou <b>assiste à tela dele</b>.</p>
+        <p>Não precisa configurar nada. Para se conectar, basta <b>um código</b>.</p>
+        <p class="tutorial-tip">Dica: escreva seu nome no topo da janela, em <span class="chip">Seu nome</span>. Assim o amigo sabe quem é.</p>
+      </div>
+
+      <div class="tutorial-step" hidden>
+        <h2>Para mostrar a sua tela</h2>
+        <ol>
+          <li>Clique na aba <span class="chip">Transmitir</span>.</li>
+          <li>Escolha <span class="chip">Tela inteira</span> ou <span class="chip">Uma janela</span> (um jogo, um filme…).</li>
+          <li>Clique em <span class="chip chip-main">Iniciar transmissão</span>.</li>
+          <li>Vai aparecer um código, como <span class="code-sample">K7PM 3QXD</span>. Clique em <span class="chip">Copiar código</span> e mande para o amigo pelo WhatsApp, Discord etc.</li>
+        </ol>
+        <p class="tutorial-tip">Deixe o app aberto enquanto ele assiste. Para terminar, clique em <span class="chip">Parar transmissão</span>.</p>
+      </div>
+
+      <div class="tutorial-step" hidden>
+        <h2>Para assistir à tela de alguém</h2>
+        <ol>
+          <li>Clique na aba <span class="chip">Assistir</span>.</li>
+          <li>Cole ou digite o código que o amigo mandou. Pode ser com letra minúscula.</li>
+          <li>Clique em <span class="chip chip-main">Assistir</span> e espere alguns segundos.</li>
+        </ol>
+        <p class="tutorial-tip">Para parar de assistir, clique em <span class="chip">Sair</span>.</p>
+      </div>
+
+      <div class="tutorial-step" hidden>
+        <h2>Durante o vídeo</h2>
+        <ul>
+          <li><b>Tela cheia:</b> clique em <span class="chip">Tela cheia</span>, dê dois cliques no vídeo ou aperte <kbd>F</kbd>. Para voltar, aperte <kbd>Esc</kbd>.</li>
+          <li><b>Som:</b> aperte <kbd>M</kbd> para tirar ou voltar o som. Para o volume, use a barrinha embaixo do vídeo ou as setas <kbd>↑</kbd> <kbd>↓</kbd>.</li>
+          <li>Se aparecer <span class="chip">Clique para ativar o som</span>, é só clicar nele.</li>
+        </ul>
+      </div>
+
+      <div class="tutorial-step" hidden>
+        <h2>Se não conectar</h2>
+        <ul>
+          <li>Confira o código: são 8 letras e números. Não existe 0, O, 1 nem I.</li>
+          <li>Quem transmite precisa estar com a transmissão ligada.</li>
+          <li>Se o Windows perguntar sobre o firewall, clique em <b>Permitir</b>. Se o app mostrar <span class="chip">Liberar no firewall</span>, clique nele.</li>
+          <li>Se ainda não der, os dois podem instalar um programa de VPN gratuito, como o Radmin VPN, entrar na mesma rede por ele e tentar de novo.</li>
+        </ul>
+        <p class="tutorial-again">Quer ver estas dicas de novo? É só clicar no botão <span class="chip">Ajuda</span>, no canto de cima da janela, quando quiser.</p>
+      </div>
+
+      <div class="tutorial-foot">
+        <div class="tutorial-dots" id="tutorial-dots"></div>
+        <span class="tutorial-counter" id="tutorial-counter"></span>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="tutorial-prev">Voltar</button>
+        <button type="button" class="btn btn-primary" id="tutorial-next">Próximo</button>
+      </div>
+    </dialog>
   </body>
 </html>

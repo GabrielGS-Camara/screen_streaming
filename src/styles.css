@@ -923,6 +923,202 @@ body {
 /* The app window is at least 900px wide (tauri.conf.json), where two
    columns still fit — stacking there pushed "Iniciar transmissão" and the
    player below the fold. One column only on really narrow screens. */
+/* ─────────────────────── Ajuda / mini tutorial ─────────────────────── */
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.help-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tutorial {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 15px/1.55 var(--font-sans);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: auto;
+}
+
+.tutorial[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.tutorial::backdrop {
+  background: rgba(8, 6, 18, 0.72);
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 0;
+}
+
+.tutorial-kicker {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tutorial-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.tutorial-close:hover,
+.tutorial-close:focus-visible {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.tutorial-step {
+  padding: 6px 24px 8px;
+  min-height: 250px;
+}
+
+.tutorial-step h2 {
+  margin: 0 0 12px;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.tutorial-step p {
+  margin: 0 0 10px;
+}
+
+.tutorial-step ol,
+.tutorial-step ul {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.tutorial-step li {
+  margin: 0 0 9px;
+}
+
+.tutorial .chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.tutorial .chip-main {
+  background: var(--color-accent-gradient);
+  border-color: transparent;
+  color: #fff;
+}
+
+.tutorial .code-sample {
+  font-family: var(--font-code);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--color-accent);
+}
+
+.tutorial kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  background: var(--color-surface-2);
+  font: 600 13px var(--font-sans);
+  text-align: center;
+}
+
+.tutorial-tip {
+  color: var(--color-text-muted);
+}
+
+.tutorial-again {
+  margin-top: 14px !important;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: rgba(149, 135, 255, 0.12);
+  border: 1px solid rgba(149, 135, 255, 0.35);
+  font-weight: 600;
+}
+
+.tutorial-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--color-border);
+}
+
+.tutorial-dots {
+  display: flex;
+  gap: 2px;
+}
+
+.tutorial-dot {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+
+.tutorial-dot::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--color-border);
+}
+
+.tutorial-dot.is-active::after {
+  background: var(--color-accent);
+  inset: 6px;
+}
+
+.tutorial-counter {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .tutorial-step {
+    min-height: 0;
+    padding: 6px 18px 8px;
+  }
+
+  .tutorial-counter {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .app-header {
     flex-wrap: wrap;
