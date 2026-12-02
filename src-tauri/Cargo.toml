@@ -1,6 +1,6 @@
 [package]
 name = "screen_streaming"
-version = "1.0.2"
+version = "1.0.3"
 description = "Aplicativo de transmissão de tela leve para Windows"
 authors = ["Gabriel Câmara"]
 edition = "2021"
