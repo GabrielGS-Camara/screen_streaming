@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Assistir — Screen Streaming</title>
+    <link rel="stylesheet" href="./player.css" />
+    <style>
+      :root { --radius-lg: 16px; }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; height: 100%; }
+      body {
+        background: #0f0d1c;
+        background-image:
+          radial-gradient(circle at 15% -10%, rgba(124, 108, 240, 0.25), transparent 45%),
+          radial-gradient(circle at 100% 0%, rgba(91, 124, 240, 0.18), transparent 40%);
+        color: #f1eefc;
+        font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex; align-items: center; gap: 12px;
+        padding: 12px 20px; border-bottom: 1px solid rgba(178, 168, 255, 0.18);
+      }
+      .brand { font-weight: 600; display: flex; align-items: center; gap: 10px; }
+      .mark { width: 24px; height: 24px; border-radius: 8px; background: linear-gradient(135deg, #9587ff, #5b7cf0); }
+      .status { margin-left: auto; color: #a49dc9; }
+      main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; }
+      .join {
+        width: min(420px, 100%); padding: 24px; border-radius: 16px;
+        background: #17142b; border: 1px solid rgba(178, 168, 255, 0.18);
+      }
+      .join h1 { margin: 0 0 6px; font-size: 20px; }
+      .join p { margin: 0 0 16px; color: #a49dc9; }
+      label { display: block; font-weight: 600; margin: 12px 0 6px; }
+      input {
+        width: 100%; padding: 10px 12px; border-radius: 10px; font: inherit; color: #f1eefc;
+        background: #201c3a; border: 1px solid rgba(178, 168, 255, 0.18);
+      }
+      input:focus { outline: 2px solid #9587ff; outline-offset: 1px; }
+      button.primary {
+        width: 100%; margin-top: 18px; padding: 12px; border: none; border-radius: 10px;
+        font: inherit; font-weight: 600; color: #fff; cursor: pointer;
+        background: linear-gradient(135deg, #9587ff, #5b7cf0);
+      }
+      .error { color: #f0708f; margin-top: 12px; }
+      .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+      .stage .sp-player { max-width: calc((100vh - 110px) * 16 / 9); }
+      .leave {
+        border: 1px solid rgba(178, 168, 255, 0.25); background: transparent; color: #f1eefc;
+        padding: 6px 14px; border-radius: 10px; font: inherit; cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span class="mark"></span> Screen Streaming</div>
+      <span class="status" id="status"></span>
+      <button class="leave" id="leave" hidden>Sair</button>
+    </header>
+    <main>
+      <form class="join" id="join">
+        <h1>Assistir transmissão</h1>
+        <p>Digite o código de 8 caracteres que quem está transmitindo te passou. Funciona de qualquer rede.</p>
+        <label for="name">Seu nome</label>
+        <input id="name" maxlength="40" placeholder="Como quer aparecer para quem transmite" autocomplete="nickname" />
+        <label for="code">Código</label>
+        <input id="code" placeholder="Ex: K7PM 3QXD" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        <button class="primary" type="submit">Assistir</button>
+        <div class="error" id="error" hidden></div>
+      </form>
+      <div class="stage" id="stage" hidden><div id="player"></div></div>
+    </main>
+    <script type="module">
+      import { createPlayerView, StreamPlayer, parseCode, formatCode } from './js/player.js';
+
+      const $ = (id) => document.getElementById(id);
+      const view = createPlayerView($('player'));
+      const showJoin = (error) => {
+        $('stage').hidden = true;
+        $('join').hidden = false;
+        $('leave').hidden = true;
+        $('error').hidden = !error;
+        $('error').textContent = error || '';
+      };
+      const player = new StreamPlayer(view, {
+        onStatus: (state, text) => { $('status').textContent = state === 'playing' ? 'Ao vivo' : text; },
+        onEnded: (reason) => showJoin(reason),
+      });
+
+      $('name').value = localStorage.getItem('sp-name') || '';
+      $('code').value = parseCode(location.hash) || '';
+
+      const start = () => {
+        const code = parseCode($('code').value);
+        if (!code) { showJoin('Confira o código: são 8 caracteres, letras e números (nunca 0, O, 1 ou I).'); return; }
+        $('code').value = formatCode(code);
+        const name = $('name').value.trim();
+        localStorage.setItem('sp-name', name);
+        history.replaceState(null, '', '#' + code);
+        $('join').hidden = true;
+        $('stage').hidden = false;
+        $('leave').hidden = false;
+        player.start({ code, name });
+      };
+      $('join').addEventListener('submit', (e) => { e.preventDefault(); start(); });
+      $('leave').addEventListener('click', () => { player.stop(); showJoin(''); $('status').textContent = ''; });
+      if ($('code').value && $('name').value) start();
+      else ($('name').value ? $('code') : $('name')).focus();
+    </script>
+  </body>
+</html>

@@ -1,47 +1,61 @@
-// Reads the "Qualidade" card's selectors, and owns the audio device picker
-// (populated from the real `list_audio_devices` command, same pattern
-// source-picker.js uses for the window list) — shown only once "Transmitir
-// áudio do sistema" is on, since it's meaningless otherwise.
+// "Qualidade": fixed at 1080p60 with automatic bitrate (the backend's
+// defaults, see quality.rs) — the only choice left is the computer's sound.
+// The choice is remembered between runs.
 import { invoke } from "./tauri.js";
 
-export function getSelectedQuality() {
+const STORAGE_KEY = "ss-audio";
+const $ = (id) => document.getElementById(id);
+
+export function getQualitySettings() {
   return {
-    resolutionHeight: Number(document.querySelector("#resolution-select").value),
-    // 0 is the "Ilimitado" option — matches quality::UNLIMITED_FPS on the
-    // Rust side exactly, so it can be sent straight through unchanged.
-    fps: Number(document.querySelector("#fps-select").value),
-    audio: document.querySelector("#audio-toggle").checked,
-    // "" (the "Padrão do sistema" option) becomes `null` — capture from
-    // whatever the system's current default output device is.
-    audioDeviceId: document.querySelector("#audio-device-select").value || null,
-    boostPerformance: document.querySelector("#boost-performance-toggle").checked,
+    audio: $("audio-toggle").checked,
+    audioDeviceId: $("audio-device-select").value || null,
   };
 }
 
-export function setupQuality() {
-  const audioToggle = document.querySelector("#audio-toggle");
-  const deviceRow = document.querySelector("#audio-device-row");
-  const deviceSelect = document.querySelector("#audio-device-select");
-  let devicesLoaded = false;
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(getQualitySettings()));
+}
 
-  async function loadAudioDevices() {
-    if (devicesLoaded) return;
-    devicesLoaded = true;
-    try {
-      const devices = await invoke("list_audio_devices");
-      for (const device of devices) {
-        const option = document.createElement("option");
-        option.value = device.id;
-        option.textContent = device.name;
-        deviceSelect.appendChild(option);
-      }
-    } catch (err) {
-      console.error("list_audio_devices failed:", err);
-    }
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (s) $("audio-toggle").checked = s.audio !== false;
+    return s;
+  } catch {
+    return null;
   }
+}
 
-  audioToggle.addEventListener("change", () => {
-    deviceRow.hidden = !audioToggle.checked;
-    if (audioToggle.checked) loadAudioDevices();
+async function loadAudioDevices(selectedId) {
+  const select = $("audio-device-select");
+  try {
+    const devices = await invoke("list_audio_devices");
+    for (const d of devices) {
+      const option = document.createElement("option");
+      option.value = d.id;
+      option.textContent = d.name;
+      select.appendChild(option);
+    }
+    if (selectedId && devices.some((d) => d.id === selectedId)) select.value = selectedId;
+  } catch (err) {
+    console.error("list_audio_devices failed:", err);
+  }
+}
+
+export function setupQuality(changed) {
+  localStorage.removeItem("ss-quality"); // old presets, no longer used
+  const saved = load();
+  $("audio-device-row").hidden = !$("audio-toggle").checked;
+  loadAudioDevices(saved?.audioDeviceId);
+
+  const changedAndSave = () => {
+    save();
+    changed();
+  };
+  $("audio-device-select").addEventListener("change", changedAndSave);
+  $("audio-toggle").addEventListener("change", () => {
+    $("audio-device-row").hidden = !$("audio-toggle").checked;
+    changedAndSave();
   });
 }

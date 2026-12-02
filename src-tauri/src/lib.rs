@@ -1,170 +1,67 @@
 mod audio_capture;
 mod audio_codec;
-mod audio_preview;
+mod broadcast;
 mod capture;
-mod encoding;
-mod hw_encoding;
+mod gpu;
+mod h264;
+mod net;
+mod pipeline;
 mod quality;
+mod relay;
 mod rtc;
-mod session;
-mod signaling_client;
-mod video_preview;
+mod video_encoder;
 
-use std::sync::Arc;
-
-// Leading `::` needed here: this is the crate root, where `mod rtc;` below
-// also declares a *local* module of the same name (`crate::rtc`, our own
-// WebRTC engine wrapper) — without it, `rtc::...` would be ambiguous
-// between that and the external `rtc` (webrtc-rs) crate this actually
-// means.
-use ::rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
-/// Native OS notification — matters now that the app can run minimized to
-/// the tray (see `setup_tray_and_background_close`), where the in-app
-/// status text alone wouldn't be seen. Failure is silent (worst case: no
-/// notification), same as every other best-effort UI touch in this file.
-fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
-    let _ = app.notification().builder().title(title).body(body).show();
+use broadcast::{Broadcast, BroadcastEvent, BroadcastInfo};
+use quality::StreamSettings;
+
+/// Native notification — the window may be hidden in the tray while
+/// broadcasting, where in-app text wouldn't be seen. Best effort.
+fn notify(app: &tauri::AppHandle, body: &str) {
+    let _ = app.notification().builder().title("Screen Streaming").body(body).show();
 }
 
-/// Holds in-progress/active signaling sessions between Tauri command calls
-/// (each call is a separate invocation, so the state that spans
-/// "start hosting" -> "wait for peer" — or a joined session — has to live
-/// somewhere outside any single command).
 #[derive(Default)]
-struct SessionState {
-    hosting: tokio::sync::Mutex<Option<session::HostingSession>>,
-    active: tokio::sync::Mutex<Option<session::Session>>,
-    /// The currently-live broadcast, if hosting — `None` when not
-    /// broadcasting. `session::Broadcast` owns its shared capture/encode
-    /// pipeline(s) and every connected viewer internally (including
-    /// juggling old/new hardware encoders across "Aplicar" and fanning out
-    /// to any number of simultaneous viewers), so this crate doesn't need
-    /// to track pipeline handles/stop flags itself anymore — see
-    /// CLAUDE_SESSIONS.md's "Multi-espectador" section.
-    active_broadcast: tokio::sync::Mutex<Option<session::Broadcast>>,
-    /// Whether the embedded signaling server (see
-    /// [`session::spawn_local_signaling_server`]) has already been started
-    /// in this process — it only needs to happen once per app run, not once
-    /// per broadcast.
-    signaling_server_started: tokio::sync::Mutex<bool>,
-    /// The watcher's own local MJPEG server (see [`video_preview::attach_video_sink`]),
-    /// kept alive only while actually watching — dropping it (on
-    /// [`stop_watching`] or when the session ends) frees its local port
-    /// instead of leaking it for the rest of the process.
-    watch_server: tokio::sync::Mutex<Option<Arc<video_preview::MjpegServer>>>,
-    /// Same idea as `watch_server`, for the watcher's local audio WebSocket
-    /// server (see [`audio_preview::attach_audio_sink`]) — `None` whenever
-    /// the broadcaster isn't sending audio.
-    watch_audio_server: tokio::sync::Mutex<Option<Arc<audio_preview::AudioWsServer>>>,
+struct AppState {
+    broadcast: tokio::sync::Mutex<Option<Broadcast>>,
+    /// Latest router/internet status of the running broadcast, kept so a
+    /// reloaded page can show it again (the event only fires once).
+    internet: std::sync::Mutex<Option<net::InternetAccess>>,
 }
 
-/// Waits for `session::Session::ended` to fire (the peer left, or the
-/// signaling connection dropped) and, when it does, clears the watch-side
-/// state and tells the frontend via a Tauri event — so the broadcaster
-/// leaving resets the watcher's UI instead of the app only finding out the
-/// next time someone happens to call a command. See the "sair da live" fix
-/// in CLAUDE_SESSIONS.md. Guest-side only now — the host side has its own
-/// equivalent, [`watch_for_broadcast_end`], since it watches a
-/// `session::Broadcast` instead of a `session::Session`.
-async fn watch_for_watch_session_end(app: tauri::AppHandle, mut ended: tokio::sync::watch::Receiver<bool>) {
-    if ended.wait_for(|v| *v).await.is_err() {
-        return;
-    }
-    let state = app.state::<SessionState>();
-    state.active.lock().await.take();
-    state.watch_server.lock().await.take();
-    state.watch_audio_server.lock().await.take();
-    notify(&app, "Screen Streaming", "A transmissão foi encerrada pelo transmissor.");
-    let _ = app.emit("watch-ended", ());
-}
-
-/// Waits for `session::Broadcast::ended` to fire (explicit "Parar
-/// transmissão", or the host's own signaling connection dropping) and
-/// clears the broadcast state, telling the frontend via a Tauri event.
-/// Does **not** fire just because one of several viewers left — see
-/// `session::run_viewer_connection`'s doc comment for why that's a
-/// deliberate behavior change from the old 1:1 design.
-async fn watch_for_broadcast_end(app: tauri::AppHandle, mut ended: tokio::sync::watch::Receiver<bool>) {
-    if ended.wait_for(|v| *v).await.is_err() {
-        return;
-    }
-    let state = app.state::<SessionState>();
-    state.active_broadcast.lock().await.take();
-    set_tray_live(&app, false);
-    let _ = app.emit("broadcast-ended", ());
-}
-
-/// Pushes a `"viewer-count-changed"` Tauri event (payload: the new count)
-/// every time the number of connected viewers changes, including once
-/// right away with whatever it is when this starts (so the UI doesn't have
-/// to wait for the *next* change to learn the first viewer already
-/// connected). Runs until the underlying `watch::Sender` (owned by the
-/// broadcast's controller task) is dropped, i.e. until the broadcast ends.
-/// Also fires a native notification on every join/leave *after* the first
-/// report (which is just the starting count, not really an "event") —
-/// matters now that the window can be minimized to the tray, where the
-/// in-app "N pessoas assistindo" text alone wouldn't be seen.
-async fn watch_viewer_count(app: tauri::AppHandle, mut count: tokio::sync::watch::Receiver<u32>) {
-    let mut previous = *count.borrow();
-    let _ = app.emit("viewer-count-changed", previous);
-    while count.changed().await.is_ok() {
-        let current = *count.borrow();
-        let _ = app.emit("viewer-count-changed", current);
-        if current > previous {
-            notify(&app, "Screen Streaming", &format!("Alguém entrou — {current} assistindo agora."));
-        } else if current < previous {
-            notify(&app, "Screen Streaming", &format!("Um espectador saiu — {current} assistindo agora."));
-        }
-        previous = current;
-    }
-}
-
-/// What [`start_hosting_session`] hands back: the pairing code, plus every
-/// address (one per network interface) the embedded signaling server is
-/// reachable at, for the UI to display/copy.
+/// What `current_broadcast` returns: the broadcast plus its last known
+/// internet status.
 #[derive(serde::Serialize)]
-struct HostingInfo {
-    code: String,
-    addresses: Vec<session::NetworkAddress>,
+#[serde(rename_all = "camelCase")]
+struct RunningBroadcast {
+    #[serde(flatten)]
+    info: BroadcastInfo,
+    internet: Option<net::InternetAccess>,
 }
 
-/// Starts the embedded signaling server the first time any broadcast is
-/// started in this process; a no-op on later calls.
-async fn ensure_local_signaling_server(state: &SessionState) -> Result<(), String> {
-    let mut started = state.signaling_server_started.lock().await;
-    if *started {
-        return Ok(());
-    }
-    session::spawn_local_signaling_server()
-        .await
-        .map_err(|e| e.to_string())?;
-    *started = true;
-    Ok(())
+/// Everything the "Fonte" picker can offer.
+#[derive(serde::Serialize)]
+struct Sources {
+    monitors: Vec<capture::MonitorInfo>,
+    windows: Vec<capture::CapturableWindow>,
 }
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+async fn list_sources() -> Result<Sources, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        Ok(Sources {
+            monitors: capture::list_monitors().map_err(|e| e.to_string())?,
+            windows: capture::list_capturable_windows().map_err(|e| e.to_string())?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Lists open windows that can be captured, for the "Uma janela específica"
-/// source picker.
-#[tauri::command]
-async fn list_capturable_windows() -> Result<Vec<capture::CapturableWindow>, String> {
-    tauri::async_runtime::spawn_blocking(capture::list_capturable_windows)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
-}
-
-/// Lists playback devices system audio can be captured from, for the
-/// device picker next to "Transmitir áudio do sistema".
 #[tauri::command]
 async fn list_audio_devices() -> Result<Vec<audio_capture::AudioDeviceInfo>, String> {
     tauri::async_runtime::spawn_blocking(audio_capture::list_playback_devices)
@@ -173,225 +70,118 @@ async fn list_audio_devices() -> Result<Vec<audio_capture::AudioDeviceInfo>, Str
         .map_err(|e| e.to_string())
 }
 
-/// Starts (or reuses) this machine's embedded signaling server, connects to
-/// it, and requests a pairing code — the broadcaster never has to run
-/// `signaling-server` separately or know any address themselves, only
-/// share the code and one of the returned addresses with whoever is
-/// joining. `max_viewers` caps how many people can join with the resulting
-/// code at once (`null`/omitted means unlimited). Call [`wait_for_peer`]
-/// next to block until someone joins with that code.
+/// This PC's name, the default for "Seu nome".
 #[tauri::command]
-async fn start_hosting_session(
-    state: tauri::State<'_, SessionState>,
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// Starts broadcasting: the pairing code comes back right away;
+/// capture/encoding starts by itself when the first viewer connects.
+#[tauri::command]
+async fn start_broadcast(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    settings: StreamSettings,
+    name: String,
     max_viewers: Option<u32>,
-) -> Result<HostingInfo, String> {
-    ensure_local_signaling_server(&state).await?;
-    let addresses = session::local_signaling_urls();
-
-    let self_addr = format!("ws://127.0.0.1:{}", session::SIGNALING_PORT);
-    let (code, hosting) = session::start_hosting(&self_addr, max_viewers)
-        .await
-        .map_err(|e| e.to_string())?;
-    *state.hosting.lock().await = Some(hosting);
-    Ok(HostingInfo { code, addresses })
-}
-
-/// Blocks until the first viewer joins the session started by
-/// [`start_hosting_session`], then completes the WebRTC handshake with them
-/// and starts capturing + encoding + sending the chosen source at the
-/// chosen quality. Any further viewers (up to whatever `max_viewers` was
-/// passed to [`start_hosting_session`]) are accepted in the background from
-/// then on, all sharing the same capture/encode pipeline — see
-/// `session::Broadcast`.
-///
-/// `window_title` selects a specific window (matched by a substring of its
-/// title, same as [`list_capturable_windows`]) instead of the whole primary
-/// monitor when non-empty.
-#[tauri::command]
-async fn wait_for_peer(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, SessionState>,
-    window_title: Option<String>,
-    resolution_height: u32,
-    fps: u32,
-    audio: bool,
-    audio_device_id: Option<String>,
-    boost_performance: bool,
-) -> Result<(), String> {
-    let hosting = state
-        .hosting
-        .lock()
-        .await
-        .take()
-        .ok_or("no hosting session in progress — call start_hosting_session first")?;
-
-    let source = match window_title {
-        Some(title) if !title.trim().is_empty() => capture::CaptureSource::Window(title),
-        _ => capture::CaptureSource::Monitor,
-    };
-    let quality = quality::StreamQuality { resolution_height, fps, audio, audio_device_id, boost_performance };
-
-    let broadcast = hosting.wait_for_peer(source, quality).await.map_err(|e| e.to_string())?;
-    let ended = broadcast.ended.clone();
-    let viewer_count = broadcast.watch_viewer_count();
-    *state.active_broadcast.lock().await = Some(broadcast);
+) -> Result<BroadcastInfo, String> {
+    let mut slot = state.broadcast.lock().await;
+    if let Some(old) = slot.take() {
+        old.stop().await;
+    }
+    *state.internet.lock().unwrap() = None;
+    let events_app = app.clone();
+    let events = std::sync::Arc::new(move |event: BroadcastEvent| on_broadcast_event(&events_app, event));
+    let broadcast = Broadcast::start(settings, name, max_viewers, events).await.map_err(|e| e.to_string())?;
+    let info = broadcast.info.clone();
+    *slot = Some(broadcast);
     set_tray_live(&app, true);
-    tauri::async_runtime::spawn(watch_for_broadcast_end(app.clone(), ended));
-    tauri::async_runtime::spawn(watch_viewer_count(app, viewer_count));
-    Ok(())
+    Ok(info)
 }
 
-/// Restarts the shared capture/encode pipeline with new source/quality
-/// settings while already broadcasting — the "Aplicar alterações" button.
-/// Every currently connected viewer keeps streaming on their
-/// already-negotiated track (see `session::Broadcast::apply`), no
-/// reconnection/re-pairing needed on their end. Gated behind an explicit
-/// button (rather than applying on every settings change) so adjusting
-/// several settings in a row doesn't restart the pipeline once per click.
-#[tauri::command]
-async fn apply_broadcast_settings(
-    state: tauri::State<'_, SessionState>,
-    window_title: Option<String>,
-    resolution_height: u32,
-    fps: u32,
-    audio: bool,
-    audio_device_id: Option<String>,
-    boost_performance: bool,
-) -> Result<(), String> {
-    let guard = state.active_broadcast.lock().await;
-    let broadcast = guard.as_ref().ok_or("not broadcasting")?;
-
-    let source = match window_title {
-        Some(title) if !title.trim().is_empty() => capture::CaptureSource::Window(title),
-        _ => capture::CaptureSource::Monitor,
-    };
-    let quality = quality::StreamQuality { resolution_height, fps, audio, audio_device_id, boost_performance };
-    broadcast.apply(source, quality);
-    Ok(())
-}
-
-/// Stops the broadcast: ends every connected viewer's session and the
-/// shared capture/encode pipeline(s) started by [`wait_for_peer`]. See
-/// `session::Broadcast::stop`.
-#[tauri::command]
-async fn stop_broadcast(state: tauri::State<'_, SessionState>) -> Result<(), String> {
-    if let Some(broadcast) = state.active_broadcast.lock().await.take() {
-        broadcast.stop();
+fn on_broadcast_event(app: &tauri::AppHandle, event: BroadcastEvent) {
+    match &event {
+        BroadcastEvent::ViewerJoined { name, .. } => notify(app, &format!("{name} entrou na transmissão.")),
+        BroadcastEvent::ViewerLeft { name, .. } => notify(app, &format!("{name} saiu da transmissão.")),
+        BroadcastEvent::Warning { message } => notify(app, message),
+        BroadcastEvent::InternetAccess(access) => {
+            *app.state::<AppState>().internet.lock().unwrap() = Some(access.clone());
+        }
+        BroadcastEvent::Ended { .. } => {
+            set_tray_live(app, false);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                // Drop the handle of the broadcast that ended — but never a
+                // newer one started in the meantime.
+                let state = app.state::<AppState>();
+                let mut slot = state.broadcast.lock().await;
+                if slot.as_ref().is_some_and(|b| b.is_finished()) {
+                    slot.take();
+                }
+            });
+        }
+        _ => {}
     }
+    let _ = app.emit("broadcast-event", event);
+}
+
+#[tauri::command]
+async fn apply_broadcast_settings(state: tauri::State<'_, AppState>, settings: StreamSettings) -> Result<(), String> {
+    let slot = state.broadcast.lock().await;
+    slot.as_ref().ok_or("não está transmitindo")?.apply(settings);
     Ok(())
 }
 
-/// Connects to the signaling server, joins the room for `code`, and
-/// completes the WebRTC handshake with whoever is hosting it.
+/// The broadcast running right now, if any — so the page can show it again
+/// after the interface reloads (the broadcast itself lives here, in Rust,
+/// and keeps going).
 #[tauri::command]
-async fn join_signaling_session(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, SessionState>,
-    signaling_addr: String,
-    code: String,
-) -> Result<(), String> {
-    let session = session::join_session(&signaling_addr, code)
-        .await
-        .map_err(|e| e.to_string())?;
-    let ended = session.ended.clone();
-    *state.active.lock().await = Some(session);
-    tauri::async_runtime::spawn(watch_for_watch_session_end(app, ended));
+async fn current_broadcast(state: tauri::State<'_, AppState>) -> Result<Option<RunningBroadcast>, String> {
+    let slot = state.broadcast.lock().await;
+    Ok(slot.as_ref().filter(|b| !b.is_finished()).map(|b| RunningBroadcast {
+        info: b.info.clone(),
+        internet: state.internet.lock().unwrap().clone(),
+    }))
+}
+
+#[tauri::command]
+async fn stop_broadcast(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let broadcast = state.broadcast.lock().await.take();
+    if let Some(broadcast) = broadcast {
+        broadcast.stop().await;
+    }
+    set_tray_live(&app, false);
     Ok(())
 }
 
-/// What [`start_watching`] hands back — the video URL is always present,
-/// the audio one only when the broadcaster had "Transmitir áudio do
-/// sistema" on.
-#[derive(serde::Serialize)]
-struct WatchUrls {
-    video: String,
-    audio: Option<String>,
+/// Puts the app window itself in (or out of) fullscreen. The player's
+/// "Tela cheia" uses the HTML fullscreen API, which inside WebView2 only
+/// fills the window's content area (title bar and borders stay); the page
+/// calls this whenever it enters/leaves fullscreen so the video really
+/// covers the whole monitor.
+#[tauri::command]
+fn set_window_fullscreen(window: tauri::WebviewWindow, fullscreen: bool) -> Result<(), String> {
+    window.set_fullscreen(fullscreen).map_err(|e| e.to_string())
 }
 
-/// Waits for the track(s) from the session joined by
-/// [`join_signaling_session`], starts decoding them, and returns their
-/// local URLs — video as an MJPEG HTTP stream the "Assistir" screen points
-/// an `<img>` at (see `video_preview.rs` for why plain HTTP instead of
-/// frame data pushed through Tauri's event bridge), audio (if present) as
-/// a WebSocket of raw PCM chunks (see `audio_preview.rs`).
-///
-/// A session carries at most two tracks, negotiated together in the same
-/// offer — order isn't guaranteed, so this reads from `incoming_tracks`
-/// until it has the (required) video one, then gives the (optional) audio
-/// one a short grace period to show up too, rather than either assuming a
-/// fixed order or blocking forever when the broadcaster isn't sending audio
-/// at all.
 #[tauri::command]
-async fn start_watching(state: tauri::State<'_, SessionState>) -> Result<WatchUrls, String> {
-    let mut guard = state.active.lock().await;
-    let session = guard
-        .as_mut()
-        .ok_or("no active session — call join_signaling_session first")?;
+fn firewall_status() -> bool {
+    net::firewall_rule_exists()
+}
 
-    let mut video_track = None;
-    let mut audio_track = None;
-    while video_track.is_none() {
-        let track = session
-            .incoming_tracks
-            .recv()
-            .await
-            .ok_or("connection closed before a video track arrived")?;
-        match track.kind().await {
-            RtpCodecKind::Video => video_track = Some(track),
-            RtpCodecKind::Audio => audio_track = Some(track),
-            RtpCodecKind::Unspecified => {}
+/// Shows the Windows administrator prompt to create the firewall rule.
+#[tauri::command]
+async fn fix_firewall() -> Result<bool, String> {
+    net::add_firewall_rule_elevated().map_err(|e| e.to_string())?;
+    // netsh runs asynchronously in its own elevated process.
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if net::firewall_rule_exists() {
+            return Ok(true);
         }
     }
-    if audio_track.is_none() {
-        if let Ok(Some(track)) = tokio::time::timeout(
-            std::time::Duration::from_millis(500),
-            session.incoming_tracks.recv(),
-        )
-        .await
-        {
-            if matches!(track.kind().await, RtpCodecKind::Audio) {
-                audio_track = Some(track);
-            }
-        }
-    }
-    drop(guard);
-
-    let (video_url, video_server) = video_preview::attach_video_sink(video_track.expect("checked above"))
-        .await
-        .map_err(|e| e.to_string())?;
-    *state.watch_server.lock().await = Some(video_server);
-
-    let audio_url = match audio_track {
-        Some(track) => match audio_preview::attach_audio_sink(track).await {
-            Ok((url, server)) => {
-                *state.watch_audio_server.lock().await = Some(server);
-                Some(url)
-            }
-            Err(e) => {
-                eprintln!("[lib] audio track arrived but failed to start decoding it: {e}");
-                None
-            }
-        },
-        None => None,
-    };
-
-    Ok(WatchUrls { video: video_url, audio: audio_url })
-}
-
-/// Ends an in-progress "Assistir" session on purpose (the "Sair"/"Parar de
-/// assistir" button) — tells the broadcaster right away (see
-/// [`session::Session::notify_leaving`]) and tears down this side's local
-/// preview server, instead of the only way to stop watching being to close
-/// the whole app.
-#[tauri::command]
-async fn stop_watching(state: tauri::State<'_, SessionState>) -> Result<(), String> {
-    if let Some(session) = state.active.lock().await.take() {
-        session.notify_leaving();
-        let _ = session.peer_connection.close().await;
-    }
-    state.watch_server.lock().await.take();
-    state.watch_audio_server.lock().await.take();
-    Ok(())
+    Ok(net::firewall_rule_exists())
 }
 
 /// Id the tray icon is built with — needed to look it up again later (via
@@ -426,8 +216,8 @@ fn with_live_badge(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'stati
 }
 
 /// Swaps the tray icon between idle and "live" (red-badged) — called when
-/// a broadcast actually starts streaming ([`wait_for_peer`]) and when it
-/// ends ([`watch_for_broadcast_end`]). A no-op if the tray icon somehow
+/// a broadcast starts ([`start_broadcast`]) and when it ends. A no-op if
+/// the tray icon somehow
 /// isn't there (shouldn't happen outside of tests, which don't build one).
 fn set_tray_live(app: &tauri::AppHandle, live: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ICON_ID) else { return };
@@ -491,22 +281,53 @@ fn setup_tray_and_background_close<R: tauri::Runtime>(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be first: a second launch just focuses this window (two
+        // copies would fight over the media ports and the tray icon).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .manage(SessionState::default())
+        .manage(AppState::default())
         .setup(|app| setup_tray_and_background_close(app))
         .invoke_handler(tauri::generate_handler![
-            greet,
-            list_capturable_windows,
+            list_sources,
             list_audio_devices,
-            start_hosting_session,
-            wait_for_peer,
+            computer_name,
+            start_broadcast,
             apply_broadcast_settings,
             stop_broadcast,
-            join_signaling_session,
-            start_watching,
-            stop_watching
+            current_broadcast,
+            set_window_fullscreen,
+            firewall_status,
+            fix_firewall,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `current_broadcast` must give the page exactly what it reads after
+    /// a reload: `code` at the top level (like `start_broadcast`) and the
+    /// last internet status in the same shape as the live event.
+    #[test]
+    fn running_broadcast_has_the_shape_the_page_reads() {
+        let running = RunningBroadcast {
+            info: BroadcastInfo { code: "K7PM3QXD".into() },
+            internet: Some(net::InternetAccess::Unavailable { reason: "sem UPnP".into() }),
+        };
+        assert_eq!(
+            serde_json::to_value(&running).unwrap(),
+            serde_json::json!({"code": "K7PM3QXD", "internet": {"status": "unavailable", "reason": "sem UPnP"}})
+        );
+        let none = RunningBroadcast { info: BroadcastInfo { code: "K7PM3QXD".into() }, internet: None };
+        assert_eq!(serde_json::to_value(&none).unwrap()["internet"], serde_json::Value::Null);
+    }
 }

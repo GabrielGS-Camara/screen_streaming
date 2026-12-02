@@ -1,317 +1,251 @@
-// The "Transmitir" tab's ViewModel: reads the Fonte/Qualidade form state
-// (via source-picker.js / quality.js), drives the broadcast lifecycle
-// commands, and updates this tab's own view (status text, share section,
-// button states) in response. The broadcaster's own machine runs the
-// signaling server (see start_hosting_session in lib.rs) — nothing to type
-// in here, just addresses and a code to copy and send to whoever is going
-// to watch.
+// "Transmitir": start/stop, the pairing code, who is watching, live
+// numbers, and the network helpers (router/UPnP status, Windows Firewall).
 import { invoke, listenTauriEvent } from "./tauri.js";
 import { copyToClipboard } from "./clipboard.js";
-import { getSelectedSource } from "./source-picker.js";
-import { getSelectedQuality } from "./quality.js";
+import { getSource, describeSource } from "./source-picker.js";
+import { getQualitySettings } from "./quality.js";
+import { getUserName } from "./name.js";
+import { formatCode } from "./relay.js";
 
-// Remembers the last source/quality/max-viewers actually used, so the form
-// doesn't reset to defaults every time the app restarts. Deliberately
-// doesn't try to restore the exact *window* selected (the list of open
-// windows is transient — it might not even exist next time) or the exact
-// *audio device* (its `<select>` is only populated once audio is turned
-// on, asynchronously, so it wouldn't be ready yet when settings are
-// restored) — just the source *type*, the last window's title as a search
-// filter pre-fill, and everything else as-is.
-const SAVED_SETTINGS_KEY = "screen-streaming:last-broadcast-settings";
+// Slider stops for "Máximo de espectadores" (null = no cap).
+const MAX_VIEWERS_STOPS = [1, 2, 5, 10, null];
 
-// The max-viewers slider only has 5 real stops (not a free-form range) —
-// this is the index-to-value mapping for it. `null` means "Ilimitado" (no
-// cap) on the Rust side.
-const MAX_VIEWERS_STEPS = [1, 2, 5, 10, null];
+const $ = (id) => document.getElementById(id);
+let live = false;
+let info = null;
 
-function saveBroadcastSettings(source, quality, maxViewers) {
-  try {
-    localStorage.setItem(SAVED_SETTINGS_KEY, JSON.stringify({ source, quality, maxViewers }));
-  } catch {
-    // Ignore — not essential to functioning.
+function setStatus(text, kind = "") {
+  const el = $("broadcast-status");
+  el.textContent = text;
+  el.className = "status" + (kind ? ` is-${kind}` : "");
+}
+
+function maxViewers() {
+  return MAX_VIEWERS_STOPS[Number($("max-viewers-slider").value)];
+}
+
+function collectSettings() {
+  const source = getSource();
+  if (!source) return null;
+  return { source, ...getQualitySettings() };
+}
+
+/** True while this PC broadcasts with sound — watching here at the same
+ *  time would play the sound back into the capture (echo loop). */
+export function isBroadcastingAudio() {
+  return live && getQualitySettings().audio;
+}
+
+/** Called by the source/quality pickers whenever something changes. */
+export function settingsChanged() {
+  if (live) $("apply-broadcast-settings").disabled = false;
+}
+
+function setLive(isLive) {
+  live = isLive;
+  $("broadcast-idle").hidden = isLive;
+  $("broadcast-live").hidden = !isLive;
+  $("apply-broadcast-settings").disabled = true;
+  if (!isLive) {
+    info = null;
+    $("viewer-list").innerHTML = "";
+    $("net-status").innerHTML = "";
+    for (const id of ["stat-resolution", "stat-fps", "stat-bitrate", "stat-encoder"]) $(id).textContent = "—";
   }
 }
 
-function restoreBroadcastSettings() {
-  let saved;
-  try {
-    const raw = localStorage.getItem(SAVED_SETTINGS_KEY);
-    if (!raw) return;
-    saved = JSON.parse(raw);
-  } catch {
+function netLine(dotClass, html) {
+  const div = document.createElement("div");
+  div.className = "net-line";
+  div.innerHTML = `<span class="net-dot ${dotClass}"></span><span>${html}</span>`;
+  return div;
+}
+
+function renderNetwork(internet) {
+  const box = $("net-status");
+  box.innerHTML = "";
+  if (!info) return;
+  if (!internet) {
+    box.appendChild(netLine("", "Preparando a conexão pela internet…"));
+  } else if (internet.status === "open") {
+    box.appendChild(netLine("ok", "Internet pronta: portas abertas no roteador automaticamente."));
+  } else if (internet.status === "cgnat") {
+    box.appendChild(netLine("warn",
+      "Sua operadora usa IP compartilhado (CGNAT). Normalmente conecta assim mesmo; se alguém não conseguir, " +
+      "instalem nos dois computadores uma VPN gratuita (Radmin VPN, ZeroTier ou Tailscale) — o app usa ela sozinho."));
+  } else {
+    box.appendChild(netLine("ok", "Internet pronta."));
+  }
+}
+
+function renderStats(stats) {
+  const p = stats.pipeline;
+  if (p && p.encoder) {
+    $("stat-resolution").textContent = `${p.width}×${p.height}`;
+    $("stat-fps").textContent = Math.round(p.fps);
+    $("stat-bitrate").textContent = `${(p.bitrateKbps / 1000).toFixed(1)} Mb/s`;
+    $("stat-bitrate").title = `Alvo: ${(p.targetBitrateKbps / 1000).toFixed(1)} Mbit/s`;
+    $("stat-encoder").textContent = encoderLabel(p.encoder);
+    $("stat-encoder").title = p.encoder;
+  } else {
+    $("stat-resolution").textContent = "—";
+    $("stat-fps").textContent = "—";
+    $("stat-bitrate").textContent = "—";
+    $("stat-encoder").textContent = stats.viewers.length ? "iniciando…" : "em espera";
+  }
+
+  const list = $("viewer-list");
+  list.innerHTML = "";
+  for (const v of stats.viewers) {
+    const li = document.createElement("li");
+    const quality = !v.connected ? "bad" : v.lossPercent > 5 || v.limitKbps ? "warn" : "ok";
+    const meta = !v.connected
+      ? "conectando…"
+      : [
+          `${(v.sendKbps / 1000).toFixed(1)} Mb/s`,
+          v.lossPercent > 0.5 ? `perda ${v.lossPercent.toFixed(1)}%` : null,
+          v.limitKbps ? `rede limita a ${(v.limitKbps / 1000).toFixed(1)} Mb/s` : null,
+        ].filter(Boolean).join(" · ");
+    li.innerHTML = `<span class="net-dot ${quality}"></span><span class="viewer-name"></span><span class="viewer-meta"></span>`;
+    li.querySelector(".viewer-name").textContent = v.name;
+    li.querySelector(".viewer-meta").textContent = meta;
+    list.appendChild(li);
+  }
+  const n = stats.viewers.length;
+  $("viewers-title").textContent = n === 0 ? "Ninguém assistindo ainda" : n === 1 ? "1 pessoa assistindo" : `${n} pessoas assistindo`;
+}
+
+function encoderLabel(name) {
+  if (name.includes("nvenc")) return "NVIDIA (GPU)";
+  if (name.includes("amf")) return "AMD (GPU)";
+  if (name.includes("qsv")) return "Intel (GPU)";
+  if (name.includes("mf")) return "Windows (GPU)";
+  return "Processador";
+}
+
+async function start() {
+  const settings = collectSettings();
+  if (!settings) {
+    setStatus("Escolha uma janela na lista antes de iniciar.", "error");
     return;
   }
-
-  if (saved.source?.type === "window") {
-    const windowRadio = document.querySelector('input[name="source-type"][value="window"]');
-    windowRadio.checked = true;
-    windowRadio.dispatchEvent(new Event("change"));
-    if (saved.source.title) {
-      const filter = document.querySelector("#window-filter");
-      filter.value = saved.source.title;
-      filter.dispatchEvent(new Event("input"));
-    }
+  const button = $("start-broadcast");
+  button.disabled = true;
+  setStatus("Conectando à internet…");
+  try {
+    showLive(await invoke("start_broadcast", { settings, name: getUserName(), maxViewers: maxViewers() }));
+  } catch (err) {
+    setStatus(String(err), "error");
+  } finally {
+    button.disabled = false;
   }
+}
 
-  const q = saved.quality;
-  if (q) {
-    if (q.resolutionHeight) document.querySelector("#resolution-select").value = String(q.resolutionHeight);
-    if (q.fps !== undefined) document.querySelector("#fps-select").value = String(q.fps);
-    document.querySelector("#boost-performance-toggle").checked = !!q.boostPerformance;
-    const audioToggle = document.querySelector("#audio-toggle");
-    audioToggle.checked = !!q.audio;
-    audioToggle.dispatchEvent(new Event("change"));
+async function stop() {
+  $("stop-broadcast").disabled = true;
+  try {
+    await invoke("stop_broadcast");
+  } finally {
+    $("stop-broadcast").disabled = false;
+    setLive(false);
+    setStatus("");
   }
+}
 
-  if (saved.maxViewers !== undefined) {
-    const stepIndex = MAX_VIEWERS_STEPS.indexOf(saved.maxViewers);
-    if (stepIndex !== -1) {
-      const slider = document.querySelector("#max-viewers-slider");
-      slider.value = String(stepIndex);
-      slider.dispatchEvent(new Event("input"));
-    }
+async function apply() {
+  const settings = collectSettings();
+  if (!settings) {
+    setStatus("Escolha uma janela na lista.", "error");
+    return;
   }
+  $("apply-broadcast-settings").disabled = true;
+  try {
+    await invoke("apply_broadcast_settings", { settings });
+    setStatus(`Ao vivo — ${describeSource()}`, "success");
+  } catch (err) {
+    setStatus(String(err), "error");
+  }
+}
+
+async function checkFirewall() {
+  try {
+    $("firewall-card").hidden = await invoke("firewall_status");
+  } catch {
+    $("firewall-card").hidden = true;
+  }
+}
+
+async function fixFirewall() {
+  const status = $("firewall-status");
+  status.textContent = "Aguardando a permissão do Windows…";
+  status.className = "status";
+  try {
+    const ok = await invoke("fix_firewall");
+    status.textContent = ok ? "Liberado!" : "Não confirmado — tente de novo.";
+    status.className = "status " + (ok ? "is-success" : "is-error");
+    if (ok) setTimeout(() => ($("firewall-card").hidden = true), 2500);
+  } catch (err) {
+    status.textContent = String(err);
+    status.className = "status is-error";
+  }
+}
+
+function onEvent(event) {
+  switch (event.type) {
+    case "stats":
+      if (live) renderStats(event);
+      break;
+    case "internet_access":
+      if (live) renderNetwork(event);
+      break;
+    case "warning":
+      setStatus(event.message, "error");
+      break;
+    case "ended":
+      if (live) {
+        setLive(false);
+        setStatus(event.reason);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+/** Shows a broadcast as live (after starting it, or after the page
+ *  reloaded while it kept running in the backend). */
+function showLive(broadcastInfo) {
+  info = broadcastInfo;
+  $("share-code").textContent = formatCode(info.code);
+  setLive(true);
+  renderNetwork(null);
+  setStatus("Ao vivo", "success");
+  checkFirewall();
 }
 
 export function setupBroadcast() {
-  const startButton = document.querySelector("#start-broadcast");
-  const applySettingsButton = document.querySelector("#apply-broadcast-settings");
-  const stopButton = document.querySelector("#stop-broadcast");
-  const statusEl = document.querySelector("#broadcast-status");
-  const shareSection = document.querySelector("#broadcast-share");
-  const addrList = document.querySelector("#broadcast-addr-list");
-  const codeEl = document.querySelector("#broadcast-code");
-  const copyCodeButton = document.querySelector("#copy-broadcast-code");
-  const copyAllButton = document.querySelector("#copy-broadcast-all");
-  const maxViewersSlider = document.querySelector("#max-viewers-slider");
-  const maxViewersValue = document.querySelector("#max-viewers-value");
-  const viewerCountDisplay = document.querySelector("#viewer-count-display");
-  let lastAddresses = [];
+  const slider = $("max-viewers-slider");
+  const saved = localStorage.getItem("ss-max-viewers");
+  if (saved !== null && saved >= 0 && saved < MAX_VIEWERS_STOPS.length) slider.value = saved;
+  const updateSlider = () => {
+    const v = maxViewers();
+    $("max-viewers-value").textContent = v == null ? "Ilimitado" : String(v);
+    localStorage.setItem("ss-max-viewers", slider.value);
+  };
+  slider.addEventListener("input", updateSlider);
+  updateSlider();
+  invoke("current_broadcast")
+    .then((running) => {
+      if (!running || live) return;
+      showLive(running);
+      if (running.internet) renderNetwork(running.internet);
+    })
+    .catch(() => {});
 
-  restoreBroadcastSettings();
-
-  function getMaxViewers() {
-    return MAX_VIEWERS_STEPS[Number(maxViewersSlider.value)];
-  }
-
-  function refreshMaxViewersLabel() {
-    const value = getMaxViewers();
-    maxViewersValue.textContent = value === null ? "Ilimitado" : String(value);
-  }
-  maxViewersSlider.addEventListener("input", refreshMaxViewersLabel);
-  refreshMaxViewersLabel();
-
-  function renderViewerCount(count) {
-    viewerCountDisplay.hidden = false;
-    if (count === 0) {
-      viewerCountDisplay.textContent = "Ninguém assistindo ainda.";
-    } else if (count === 1) {
-      viewerCountDisplay.textContent = "1 pessoa assistindo.";
-    } else {
-      viewerCountDisplay.textContent = `${count} pessoas assistindo.`;
-    }
-  }
-
-  // What's actually live right now (set on start/apply success), vs. what's
-  // currently selected in the form — the Apply button stays visible the
-  // whole time we're broadcasting, but only enabled once they differ, so it
-  // can't be clicked to "apply" a no-op restart.
-  let activeSettings = null;
-
-  function settingsEqual(a, b) {
-    return (
-      a.source.type === b.source.type &&
-      a.source.title === b.source.title &&
-      a.quality.resolutionHeight === b.quality.resolutionHeight &&
-      a.quality.fps === b.quality.fps &&
-      a.quality.audio === b.quality.audio &&
-      a.quality.audioDeviceId === b.quality.audioDeviceId &&
-      a.quality.boostPerformance === b.quality.boostPerformance
-    );
-  }
-
-  function refreshApplyButtonState() {
-    if (!activeSettings) return;
-    const current = { source: getSelectedSource(), quality: getSelectedQuality() };
-    applySettingsButton.disabled = settingsEqual(current, activeSettings);
-  }
-
-  document
-    .querySelectorAll(
-      'input[name="source-type"], #resolution-select, #fps-select, #audio-toggle, #audio-device-select, #boost-performance-toggle',
-    )
-    .forEach((el) => el.addEventListener("change", refreshApplyButtonState));
-  document.addEventListener("source-selection-changed", refreshApplyButtonState);
-
-  function setStatus(text, kind) {
-    statusEl.textContent = text;
-    statusEl.className = kind ? `status is-${kind}` : "status";
-  }
-
-  function renderAddresses(addresses) {
-    lastAddresses = addresses;
-    addrList.innerHTML = "";
-    if (addresses.length === 0) {
-      addrList.innerHTML =
-        '<p class="card-hint">Nenhum endereço de rede encontrado — só quem estiver nesta mesma máquina vai conseguir conectar.</p>';
-      return;
-    }
-    for (const { label, url } of addresses) {
-      const item = document.createElement("div");
-
-      // The label is the adapter's own Windows name (Wi-Fi, Ethernet,
-      // "Radmin VPN", etc.) — real info from the OS, not a guess about
-      // which address is "the VPN one", so it's shown as-is.
-      const labelEl = document.createElement("span");
-      labelEl.className = "label";
-      labelEl.textContent = label;
-
-      const row = document.createElement("div");
-      row.className = "field-row";
-
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "text-input";
-      input.readOnly = true;
-      input.value = url;
-
-      const copyButton = document.createElement("button");
-      copyButton.type = "button";
-      copyButton.className = "btn btn-ghost";
-      copyButton.textContent = "Copiar";
-      copyButton.addEventListener("click", () => copyToClipboard(url, copyButton));
-
-      row.appendChild(input);
-      row.appendChild(copyButton);
-      item.appendChild(labelEl);
-      item.appendChild(row);
-      addrList.appendChild(item);
-    }
-  }
-
-  startButton.addEventListener("click", async () => {
-    const source = getSelectedSource();
-    if (source.type === "window" && !source.title) {
-      setStatus("Escolha uma janela primeiro.", "error");
-      return;
-    }
-    const quality = getSelectedQuality();
-
-    startButton.disabled = true;
-    shareSection.hidden = true;
-    setStatus("Iniciando servidor de sinalização…");
-
-    try {
-      const { code, addresses } = await invoke("start_hosting_session", { maxViewers: getMaxViewers() });
-      codeEl.textContent = code;
-      renderAddresses(addresses);
-      shareSection.hidden = false;
-      setStatus("Aguardando alguém entrar com o código…");
-      stopButton.hidden = false;
-
-      await invoke("wait_for_peer", {
-        windowTitle: source.type === "window" ? source.title : null,
-        ...quality,
-      });
-
-      activeSettings = { source, quality };
-      saveBroadcastSettings(source, quality, getMaxViewers());
-      applySettingsButton.hidden = false;
-      applySettingsButton.disabled = true;
-      setStatus("Conectado — transmitindo.", "success");
-    } catch (err) {
-      setStatus("Falha ao transmitir — veja o console.", "error");
-      console.error("broadcast failed:", err);
-      stopButton.hidden = true;
-      applySettingsButton.hidden = true;
-      shareSection.hidden = true;
-      startButton.disabled = false;
-    }
-  });
-
-  copyCodeButton.addEventListener("click", () => copyToClipboard(codeEl.textContent, copyCodeButton));
-
-  copyAllButton.addEventListener("click", () => {
-    const message = [
-      "Entra na minha transmissão pelo Screen Streaming!",
-      `Código: ${codeEl.textContent}`,
-      "",
-      "Endereço (use o que você conseguir alcançar):",
-      ...lastAddresses.map(({ label, url }) => `${label}: ${url}`),
-    ].join("\n");
-    copyToClipboard(message, copyAllButton);
-  });
-
-  // Changing a select/radio while already transmitting doesn't do anything
-  // by itself — the button only enables once the form actually differs from
-  // what's live (see refreshApplyButtonState), and the user has to click it
-  // to restart the capture/encode pipeline with the new values, so
-  // adjusting several settings in a row doesn't restart the stream once per
-  // click.
-  applySettingsButton.addEventListener("click", async () => {
-    const source = getSelectedSource();
-    if (source.type === "window" && !source.title) {
-      setStatus("Escolha uma janela primeiro.", "error");
-      return;
-    }
-    const quality = getSelectedQuality();
-
-    applySettingsButton.disabled = true;
-    try {
-      await invoke("apply_broadcast_settings", {
-        windowTitle: source.type === "window" ? source.title : null,
-        ...quality,
-      });
-      activeSettings = { source, quality };
-      saveBroadcastSettings(source, quality, getMaxViewers());
-      setStatus("Alterações aplicadas — transmitindo.", "success");
-    } catch (err) {
-      setStatus("Falha ao aplicar alterações — veja o console.", "error");
-      console.error("apply_broadcast_settings failed:", err);
-      refreshApplyButtonState();
-    }
-  });
-
-  function resetBroadcastUI(message) {
-    stopButton.hidden = true;
-    stopButton.disabled = false;
-    applySettingsButton.hidden = true;
-    applySettingsButton.disabled = true;
-    activeSettings = null;
-    startButton.disabled = false;
-    shareSection.hidden = true;
-    viewerCountDisplay.hidden = true;
-    setStatus(message);
-  }
-
-  stopButton.addEventListener("click", async () => {
-    stopButton.disabled = true;
-    try {
-      await invoke("stop_broadcast");
-    } catch (err) {
-      console.error("stop_broadcast failed:", err);
-    } finally {
-      resetBroadcastUI("Transmissão encerrada.");
-    }
-  });
-
-  // Fired by the backend when the broadcast itself ends — "Parar
-  // transmissão" here, or the embedded signaling server connection
-  // dropping. A viewer leaving on its own does *not* fire this anymore:
-  // with multiple people able to watch the same code, the broadcast keeps
-  // running for whoever else is still there (see "viewer-count-changed"
-  // below for tracking who's still watching).
-  listenTauriEvent?.("broadcast-ended", () => {
-    if (stopButton.hidden) return; // already stopped locally, nothing to do
-    resetBroadcastUI("A transmissão foi encerrada.");
-  });
-
-  // Fired once right away when transmission starts, then every time
-  // someone joins or leaves — keeps the "N pessoas assistindo" line live
-  // without polling.
-  listenTauriEvent?.("viewer-count-changed", (event) => {
-    if (stopButton.hidden) return; // not broadcasting (stale event race)
-    renderViewerCount(event.payload);
-  });
+  $("start-broadcast").addEventListener("click", start);
+  $("stop-broadcast").addEventListener("click", stop);
+  $("apply-broadcast-settings").addEventListener("click", apply);
+  $("copy-share-code").addEventListener("click", (e) => info && copyToClipboard(info.code, e.currentTarget));
+  $("fix-firewall").addEventListener("click", fixFirewall);
+  listenTauriEvent?.("broadcast-event", (e) => onEvent(e.payload));
 }

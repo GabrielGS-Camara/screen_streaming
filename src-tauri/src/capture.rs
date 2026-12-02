@@ -1,499 +1,444 @@
-//! Screen capture via the Windows Graphics Capture API.
+//! Screen/window capture via the Windows Graphics Capture API (crate
+//! `windows-capture`), with GPU-side NV12 conversion (see `gpu.rs`).
 //!
-//! This module currently only proves out the capture pipeline (can we pull
-//! frames from the GPU at a healthy, stable rate with low overhead?) before
-//! any encoding/network code is built on top of it.
+//! Frames flow into a [`FrameSlot`]: a one-frame "mailbox" where a new
+//! frame always *replaces* the one waiting (instead of being dropped when
+//! the encoder is busy, which is what a bounded channel does — that kept
+//! the *oldest* frame and threw away the freshest one). The encoder always
+//! gets the most recent picture, so latency can't build up.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
-use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
+use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame;
 use windows_capture::graphics_capture_api::InternalCaptureControl;
 use windows_capture::monitor::Monitor;
 use windows_capture::settings::{
-    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-    MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
+    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings, MinimumUpdateIntervalSettings,
+    SecondaryWindowSettings, Settings,
 };
 use windows_capture::window::Window;
 
-#[derive(Debug, serde::Serialize)]
-pub struct CaptureStats {
-    pub frame_count: u32,
-    pub elapsed_secs: f64,
-    pub fps: f64,
+use crate::gpu::{self, CpuReadback, FrameData, GpuNv12Converter, Nv12Image};
+use crate::quality;
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// What to capture.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CaptureSource {
+    /// A whole monitor. `index` is 1-based, in `Monitor::enumerate()` order
+    /// (the same order [`list_monitors`] returns); `0` means "the primary
+    /// monitor".
+    Monitor { index: usize },
+    /// One specific window, identified by its handle (HWND) — not by a
+    /// title substring like before, which broke whenever the title changed
+    /// (a browser switching tabs, a game showing its FPS in the title...)
+    /// or matched the wrong window.
+    Window { hwnd: isize },
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MonitorInfo {
+    pub index: usize,
+    pub name: String,
     pub width: u32,
     pub height: u32,
-    /// Size in bytes of the raw (possibly padded) buffer for the first frame,
-    /// sanity-checked against width * height * 4 (BGRA8).
-    pub first_frame_buffer_len: usize,
+    pub refresh_rate: u32,
+    pub primary: bool,
 }
 
-type Flags = (Arc<AtomicU32>, u64, Arc<Mutex<(u32, u32, usize)>>);
-
-struct FrameCounter {
-    count: Arc<AtomicU32>,
-    start: Instant,
-    duration_secs: u64,
-    first_frame_info: Arc<Mutex<(u32, u32, usize)>>,
-}
-
-impl GraphicsCaptureApiHandler for FrameCounter {
-    type Flags = Flags;
-    type Error = Box<dyn std::error::Error + Send + Sync>;
-
-    fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let (count, duration_secs, first_frame_info) = ctx.flags;
-        Ok(Self {
-            count,
-            start: Instant::now(),
-            duration_secs,
-            first_frame_info,
-        })
-    }
-
-    fn on_frame_arrived(
-        &mut self,
-        frame: &mut Frame,
-        capture_control: InternalCaptureControl,
-    ) -> Result<(), Self::Error> {
-        let previous_count = self.count.fetch_add(1, Ordering::Relaxed);
-
-        // Only touch the pixel buffer once, on the very first frame, to
-        // confirm the GPU -> CPU readback path actually works end-to-end.
-        // Reading it every frame isn't needed for this benchmark and would
-        // skew the FPS number we're trying to measure.
-        if previous_count == 0 {
-            let (width, height) = (frame.width(), frame.height());
-            let mut buffer = frame.buffer()?;
-            let len = buffer.as_raw_buffer().len();
-            if let Ok(mut info) = self.first_frame_info.lock() {
-                *info = (width, height, len);
+/// Every connected monitor, for the "Tela inteira" picker.
+pub fn list_monitors() -> Result<Vec<MonitorInfo>, BoxError> {
+    let primary = Monitor::primary().ok().map(|m| m.as_raw_hmonitor() as usize);
+    let monitors = Monitor::enumerate()?;
+    Ok(monitors
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let name = m
+                .name()
+                .ok()
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| m.device_string().ok())
+                .unwrap_or_else(|| format!("Monitor {}", i + 1));
+            MonitorInfo {
+                index: i + 1,
+                name,
+                width: m.width().unwrap_or(0),
+                height: m.height().unwrap_or(0),
+                refresh_rate: m.refresh_rate().unwrap_or(0),
+                primary: primary == Some(m.as_raw_hmonitor() as usize),
             }
-        }
-
-        if self.start.elapsed().as_secs() >= self.duration_secs {
-            capture_control.stop();
-        }
-
-        Ok(())
-    }
-
-    fn on_closed(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-
-/// Captures the primary monitor for `duration_secs` seconds and reports the
-/// effective frame rate. Used to validate that Windows Graphics Capture
-/// works on this machine before building encoding/streaming on top of it.
-///
-/// Note: this isn't generic over the capture source (monitor vs. window)
-/// because `windows-capture`'s internal `GraphicsCaptureItemType` — what a
-/// shared helper's generic parameter would need to convert into — isn't
-/// public, so callers can't name that bound. Each source gets its own thin
-/// function below instead.
-pub fn benchmark_primary_monitor_capture(
-    duration_secs: u64,
-) -> Result<CaptureStats, Box<dyn std::error::Error + Send + Sync>> {
-    let count = Arc::new(AtomicU32::new(0));
-    let first_frame_info = Arc::new(Mutex::new((0u32, 0u32, 0usize)));
-
-    let settings = Settings::new(
-        Monitor::primary()?,
-        CursorCaptureSettings::Default,
-        DrawBorderSettings::Default,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Rgba8,
-        (count.clone(), duration_secs, first_frame_info.clone()),
-    );
-
-    let start = Instant::now();
-    FrameCounter::start(settings)?;
-    let elapsed_secs = start.elapsed().as_secs_f64();
-
-    let (width, height, first_frame_buffer_len) = *first_frame_info.lock().unwrap();
-    let frame_count = count.load(Ordering::Relaxed);
-    let fps = if elapsed_secs > 0.0 {
-        frame_count as f64 / elapsed_secs
-    } else {
-        0.0
-    };
-
-    Ok(CaptureStats {
-        frame_count,
-        elapsed_secs,
-        fps,
-        width,
-        height,
-        first_frame_buffer_len,
-    })
+        })
+        .collect())
 }
 
 #[derive(Debug, serde::Serialize)]
 pub struct CapturableWindow {
+    pub hwnd: isize,
     pub title: String,
     pub process_name: String,
     pub width: u32,
     pub height: u32,
 }
 
-/// Lists open windows that Windows Graphics Capture can actually target
-/// (visible, not a tool window, not a child window), for a future "pick a
-/// window to share" UI.
-pub fn list_capturable_windows(
-) -> Result<Vec<CapturableWindow>, Box<dyn std::error::Error + Send + Sync>> {
-    let windows = Window::enumerate()?;
-
+/// Lists open windows that can be captured, for the "Uma janela" picker.
+/// Leaves out this app's own window and tiny helper windows nobody would
+/// want to share.
+pub fn list_capturable_windows() -> Result<Vec<CapturableWindow>, BoxError> {
+    let own_pid = std::process::id();
     let mut result = Vec::new();
-    for window in windows {
-        if !window.is_valid() {
+    for window in Window::enumerate()? {
+        if !window.is_valid() || window.process_id().ok() == Some(own_pid) {
             continue;
         }
-
         let title = window.title().unwrap_or_default();
         if title.trim().is_empty() {
             continue;
         }
-
+        let (width, height) = (window.width().unwrap_or(0).max(0) as u32, window.height().unwrap_or(0).max(0) as u32);
+        if width < 120 || height < 80 {
+            continue;
+        }
         result.push(CapturableWindow {
+            hwnd: window.as_raw_hwnd() as isize,
             title,
             process_name: window.process_name().unwrap_or_default(),
-            width: window.width().unwrap_or(0).max(0) as u32,
-            height: window.height().unwrap_or(0).max(0) as u32,
+            width,
+            height,
         });
     }
-
     Ok(result)
 }
 
-/// Captures a specific window (matched by a substring of its title, same as
-/// what a "pick a window" dropdown fed by [`list_capturable_windows`] would
-/// pass) for `duration_secs` seconds and reports the effective frame rate.
-pub fn benchmark_window_capture(
-    title_contains: &str,
-    duration_secs: u64,
-) -> Result<CaptureStats, Box<dyn std::error::Error + Send + Sync>> {
-    run_window_benchmark(Window::from_contains_name(title_contains)?, duration_secs)
-}
-
-/// Captures whatever window is currently in the foreground. Only used by
-/// the manual smoke test below (doesn't depend on any particular app being
-/// open by title, unlike `benchmark_window_capture`).
-#[cfg(test)]
-fn benchmark_foreground_window_capture(
-    duration_secs: u64,
-) -> Result<CaptureStats, Box<dyn std::error::Error + Send + Sync>> {
-    run_window_benchmark(Window::foreground()?, duration_secs)
-}
-
-/// Shared by both window-based benchmarks above (unlike the primary-monitor
-/// one, this can be a plain helper since `Window` is a single concrete
-/// type — no generic bound needed).
-fn run_window_benchmark(
-    window: Window,
-    duration_secs: u64,
-) -> Result<CaptureStats, Box<dyn std::error::Error + Send + Sync>> {
-    let count = Arc::new(AtomicU32::new(0));
-    let first_frame_info = Arc::new(Mutex::new((0u32, 0u32, 0usize)));
-
-    let settings = Settings::new(
-        window,
-        CursorCaptureSettings::Default,
-        DrawBorderSettings::Default,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Rgba8,
-        (count.clone(), duration_secs, first_frame_info.clone()),
-    );
-
-    let start = Instant::now();
-    FrameCounter::start(settings)?;
-    let elapsed_secs = start.elapsed().as_secs_f64();
-
-    let (width, height, first_frame_buffer_len) = *first_frame_info.lock().unwrap();
-    let frame_count = count.load(Ordering::Relaxed);
-    let fps = if elapsed_secs > 0.0 {
-        frame_count as f64 / elapsed_secs
-    } else {
-        0.0
-    };
-
-    Ok(CaptureStats {
-        frame_count,
-        elapsed_secs,
-        fps,
-        width,
-        height,
-        first_frame_buffer_len,
-    })
-}
-
-/// One captured frame: dimensions plus a tightly-packed RGBA8 buffer (row
-/// padding already stripped — see [`windows_capture::frame::FrameBuffer::as_nopadding_buffer`]).
+/// One captured frame plus the moment it was captured (used for RTP
+/// timestamps, so the viewer plays frames back with their real spacing).
 pub struct CapturedFrame {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+    pub data: FrameData,
+    pub captured_at: Instant,
 }
 
-struct FrameSink {
-    tx: std::sync::mpsc::Sender<CapturedFrame>,
-    start: Instant,
-    duration_secs: u64,
+pub enum SlotResult {
+    Frame(CapturedFrame),
+    Timeout,
+    Closed,
 }
 
-impl GraphicsCaptureApiHandler for FrameSink {
-    type Flags = (std::sync::mpsc::Sender<CapturedFrame>, u64);
-    type Error = Box<dyn std::error::Error + Send + Sync>;
+#[derive(Default)]
+struct SlotInner {
+    frame: Option<CapturedFrame>,
+    closed: bool,
+    /// Buffers handed back by the consumer, reused by the producer so a
+    /// steady stream doesn't allocate (and zero) megabytes per frame.
+    spare: Vec<Vec<u8>>,
+}
+
+/// Single-frame mailbox between the capture callback and the encoder.
+#[derive(Default)]
+pub struct FrameSlot {
+    inner: Mutex<SlotInner>,
+    ready: Condvar,
+}
+
+impl FrameSlot {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn put(&self, frame: CapturedFrame) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(old) = inner.frame.replace(frame) {
+            // The encoder never got to the older one — recycle its buffer.
+            let buf = match old.data {
+                FrameData::Nv12(img) => img.data,
+                FrameData::Bgra { data, .. } => data,
+            };
+            if inner.spare.len() < 4 {
+                inner.spare.push(buf);
+            }
+        }
+        drop(inner);
+        self.ready.notify_one();
+    }
+
+    fn spare_buffer(&self) -> Vec<u8> {
+        self.inner.lock().unwrap().spare.pop().unwrap_or_default()
+    }
+
+    /// Hands a no-longer-needed frame buffer back for reuse.
+    pub fn recycle(&self, buffer: Vec<u8>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.spare.len() < 4 {
+            inner.spare.push(buffer);
+        }
+    }
+
+    /// Waits up to `timeout` for a new frame.
+    pub fn take(&self, timeout: Duration) -> SlotResult {
+        let guard = self.inner.lock().unwrap();
+        let (mut guard, _) = self
+            .ready
+            .wait_timeout_while(guard, timeout, |inner| inner.frame.is_none() && !inner.closed)
+            .unwrap();
+        if let Some(frame) = guard.frame.take() {
+            return SlotResult::Frame(frame);
+        }
+        if guard.closed { SlotResult::Closed } else { SlotResult::Timeout }
+    }
+
+    pub fn close(&self) {
+        self.inner.lock().unwrap().closed = true;
+        self.ready.notify_all();
+    }
+}
+
+/// Capture parameters that matter on the capture side (the rest of the
+/// quality settings only matter to the encoder).
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureParams {
+    /// Output height ceiling (the GPU scales down to it, never up).
+    pub max_height: u32,
+    /// Frame rate ceiling; [`quality::UNLIMITED_FPS`] for none.
+    pub fps: u32,
+}
+
+struct Handler {
+    slot: Arc<FrameSlot>,
+    params: CaptureParams,
+    device: windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    context: windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext,
+    converter: Option<GpuNv12Converter>,
+    readback: Option<CpuReadback>,
+    gpu_unavailable: bool,
+    next_due: Option<Instant>,
+    stop: Arc<AtomicBool>,
+}
+
+impl GraphicsCaptureApiHandler for Handler {
+    type Flags = (Arc<FrameSlot>, CaptureParams, Arc<AtomicBool>);
+    type Error = BoxError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let (tx, duration_secs) = ctx.flags;
+        let (slot, params, stop) = ctx.flags;
+        gpu::raise_gpu_priority(&ctx.device);
         Ok(Self {
-            tx,
-            start: Instant::now(),
-            duration_secs,
+            slot,
+            params,
+            device: ctx.device,
+            context: ctx.device_context,
+            converter: None,
+            readback: None,
+            gpu_unavailable: false,
+            next_due: None,
+            stop,
         })
     }
 
-    fn on_frame_arrived(
-        &mut self,
-        frame: &mut Frame,
-        capture_control: InternalCaptureControl,
-    ) -> Result<(), Self::Error> {
-        let (width, height) = (frame.width(), frame.height());
-        let buffer = frame.buffer()?;
-        let mut packed = Vec::new();
-        let rgba = buffer.as_nopadding_buffer(&mut packed).to_vec();
-
-        // The receiving end may have stopped listening (e.g. it only wanted
-        // the first few frames) — that's not a capture error, just stop.
-        if self
-            .tx
-            .send(CapturedFrame {
-                width,
-                height,
-                rgba,
-            })
-            .is_err()
-        {
-            capture_control.stop();
-            return Ok(());
-        }
-
-        if self.start.elapsed().as_secs() >= self.duration_secs {
-            capture_control.stop();
-        }
-
-        Ok(())
-    }
-
-    fn on_closed(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-
-/// Captures the primary monitor for up to `duration_secs` seconds, sending
-/// each frame's dimensions and tightly-packed RGBA8 pixels through `tx` as
-/// they arrive. Runs synchronously (blocks the calling thread until the
-/// capture session ends) — same as the other capture functions in this
-/// module, so call it from a dedicated thread when driving it from async
-/// code (e.g. to feed a video encoder without blocking the WebRTC runtime).
-pub fn capture_primary_monitor_frames(
-    duration_secs: u64,
-    tx: std::sync::mpsc::Sender<CapturedFrame>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let settings = Settings::new(
-        Monitor::primary()?,
-        CursorCaptureSettings::Default,
-        DrawBorderSettings::Default,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Rgba8,
-        (tx, duration_secs),
-    );
-
-    FrameSink::start(settings)?;
-    Ok(())
-}
-
-/// What to capture: the whole primary monitor, or one open window (matched
-/// the same way [`benchmark_window_capture`] does — a substring of its
-/// title, as fed by a "pick a window" UI backed by
-/// [`list_capturable_windows`]).
-#[derive(Debug, Clone)]
-pub enum CaptureSource {
-    Monitor,
-    Window(String),
-}
-
-struct FrameStream {
-    tx: std::sync::mpsc::SyncSender<CapturedFrame>,
-    stop: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl GraphicsCaptureApiHandler for FrameStream {
-    type Flags = (
-        std::sync::mpsc::SyncSender<CapturedFrame>,
-        Arc<std::sync::atomic::AtomicBool>,
-    );
-    type Error = Box<dyn std::error::Error + Send + Sync>;
-
-    fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let (tx, stop) = ctx.flags;
-        Ok(Self { tx, stop })
-    }
-
-    fn on_frame_arrived(
-        &mut self,
-        frame: &mut Frame,
-        capture_control: InternalCaptureControl,
-    ) -> Result<(), Self::Error> {
+    fn on_frame_arrived(&mut self, frame: &mut Frame, control: InternalCaptureControl) -> Result<(), Self::Error> {
         if self.stop.load(Ordering::Relaxed) {
-            capture_control.stop();
+            control.stop();
             return Ok(());
         }
 
-        let (width, height) = (frame.width(), frame.height());
-        let buffer = frame.buffer()?;
-        let mut packed = Vec::new();
-        let rgba = buffer.as_nopadding_buffer(&mut packed).to_vec();
-
-        // try_send, not send: the channel is bounded (see
-        // capture_frames_until_stopped) specifically so a consumer that
-        // can't keep up (e.g. the encoder taking longer than a frame
-        // interval under heavy on-screen motion) makes us drop the
-        // *newest* frame instead of piling up an ever-growing backlog of
-        // stale ones — that backlog is what made real transmissions look
-        // laggy/choppy despite capture itself running fine (see
-        // CLAUDE_SESSIONS.md). A full channel isn't an error, just a sign
-        // the consumer is momentarily behind.
-        match self.tx.try_send(CapturedFrame { width, height, rgba }) {
-            Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                capture_control.stop();
+        // Frame pacing: Windows delivers a frame whenever the screen
+        // changes (up to the monitor's refresh rate). Keep only as many as
+        // the chosen fps, evenly spaced — and skip the GPU work entirely
+        // for the ones we drop.
+        let now = Instant::now();
+        if self.params.fps != quality::UNLIMITED_FPS {
+            let interval = Duration::from_secs_f64(1.0 / self.params.fps as f64);
+            match self.next_due {
+                Some(due) if now + Duration::from_micros(1500) < due => return Ok(()),
+                Some(due) => {
+                    let next = due + interval;
+                    self.next_due = Some(if next < now { now + interval } else { next });
+                }
+                None => self.next_due = Some(now + interval),
             }
         }
 
+        let (in_w, in_h) = (frame.width(), frame.height());
+        if in_w < 2 || in_h < 2 {
+            return Ok(());
+        }
+        let format = frame.desc().Format;
+        let texture = frame.as_raw_texture().clone();
+
+        if !self.gpu_unavailable {
+            let (out_w, out_h) = quality::target_dimensions(in_w, in_h, self.params.max_height);
+            if !self.converter.as_ref().is_some_and(|c| c.matches(in_w, in_h, out_w, out_h)) {
+                self.converter = None;
+                match GpuNv12Converter::new(&self.device, &self.context, format, in_w, in_h, out_w, out_h) {
+                    Ok(c) => self.converter = Some(c),
+                    Err(e) => {
+                        eprintln!("[capture] GPU conversion unavailable, using CPU fallback: {e}");
+                        self.gpu_unavailable = true;
+                    }
+                }
+            }
+            if let Some(converter) = self.converter.as_mut() {
+                let mut buffer = self.slot.spare_buffer();
+                match converter.convert(&texture, &mut buffer) {
+                    Ok(()) => {
+                        self.slot.put(CapturedFrame {
+                            data: FrameData::Nv12(Nv12Image { width: out_w, height: out_h, data: buffer }),
+                            captured_at: now,
+                        });
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        eprintln!("[capture] GPU conversion failed, using CPU fallback: {e}");
+                        self.converter = None;
+                        self.gpu_unavailable = true;
+                    }
+                }
+            }
+        }
+
+        if !self.readback.as_ref().is_some_and(|r| r.matches(in_w, in_h)) {
+            self.readback = Some(CpuReadback::new(&self.device, &self.context, format, in_w, in_h)?);
+        }
+        let mut buffer = self.slot.spare_buffer();
+        self.readback.as_mut().expect("just set").read(&texture, &mut buffer)?;
+        self.slot.put(CapturedFrame {
+            data: FrameData::Bgra { width: in_w, height: in_h, data: buffer },
+            captured_at: now,
+        });
         Ok(())
     }
 
     fn on_closed(&mut self) -> Result<(), Self::Error> {
+        // The captured window was closed (or the monitor went away).
+        self.slot.close();
         Ok(())
     }
 }
 
-/// Captures `source` indefinitely, sending frames through `tx` as they
-/// arrive, until either `stop` is set to `true` or the receiving end goes
-/// away. Used for real streaming (as opposed to the fixed-duration
-/// benchmarks above, which exist only to validate the capture pipeline).
-/// Runs synchronously — call from a dedicated thread, same as the other
-/// capture functions here.
-///
-/// `tx` is a *bounded* sender on purpose (see `FrameStream::on_frame_arrived`):
-/// real streaming must never let unconsumed frames pile up, so the caller
-/// picks a small capacity (the consumer only ever needs to be a frame or
-/// two ahead) and older frames get dropped instead of queued when it's
-/// running behind.
-pub fn capture_frames_until_stopped(
-    source: &CaptureSource,
-    stop: Arc<std::sync::atomic::AtomicBool>,
-    tx: std::sync::mpsc::SyncSender<CapturedFrame>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    match source {
-        CaptureSource::Monitor => {
-            let settings = Settings::new(
-                Monitor::primary()?,
-                CursorCaptureSettings::Default,
-                // Windows draws a yellow border around whatever's being
-                // captured by default (a system-level "this is shared"
-                // indicator) — off by explicit request, unlike the
-                // diagnostic-only benchmarks above which leave it at
-                // `Default` since nobody watches those live.
-                DrawBorderSettings::WithoutBorder,
-                SecondaryWindowSettings::Default,
-                MinimumUpdateIntervalSettings::Default,
-                DirtyRegionSettings::Default,
-                ColorFormat::Rgba8,
-                (tx, stop),
-            );
-            FrameStream::start(settings)?;
-        }
-        CaptureSource::Window(title_contains) => {
-            let settings = Settings::new(
-                Window::from_contains_name(title_contains)?,
-                CursorCaptureSettings::Default,
-                DrawBorderSettings::WithoutBorder,
-                SecondaryWindowSettings::Default,
-                MinimumUpdateIntervalSettings::Default,
-                DirtyRegionSettings::Default,
-                ColorFormat::Rgba8,
-                (tx, stop),
-            );
-            FrameStream::start(settings)?;
-        }
+/// A running capture. Stopping (or dropping) it ends the capture thread
+/// right away — even if the screen is completely static and no frame ever
+/// arrives again (the old design only checked its stop flag *inside* the
+/// frame callback, so stopping a capture of a static window could hang
+/// forever, freezing "Parar"/"Aplicar").
+pub struct CaptureHandle {
+    control: Option<CaptureControl<Handler, BoxError>>,
+    stop: Arc<AtomicBool>,
+    slot: Arc<FrameSlot>,
+}
+
+impl CaptureHandle {
+    pub fn stop(mut self) {
+        self.stop_inner();
     }
-    Ok(())
+
+    fn stop_inner(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(control) = self.control.take() {
+            let _ = control.stop();
+        }
+        self.slot.close();
+    }
+}
+
+impl Drop for CaptureHandle {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+/// Starts capturing `source` on a background thread, delivering frames to
+/// `slot` until the returned handle is stopped/dropped.
+pub fn start_capture(source: &CaptureSource, params: CaptureParams, slot: Arc<FrameSlot>) -> Result<CaptureHandle, BoxError> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flags = (slot.clone(), params, stop.clone());
+    // 1 ms: don't let Windows throttle delivery below the monitor's real
+    // refresh rate (high-refresh monitors, "Ilimitado") — our own pacing
+    // above decides which frames to keep.
+    let interval = MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1));
+
+    let control = match source {
+        CaptureSource::Monitor { index } => {
+            let monitor = if *index == 0 { Monitor::primary()? } else { Monitor::from_index(*index)? };
+            Handler::start_free_threaded(Settings::new(
+                monitor,
+                CursorCaptureSettings::WithCursor,
+                DrawBorderSettings::WithoutBorder,
+                SecondaryWindowSettings::Default,
+                interval,
+                DirtyRegionSettings::Default,
+                ColorFormat::Bgra8,
+                flags,
+            ))
+            .map_err(|e| format!("não foi possível capturar a tela: {e}"))?
+        }
+        CaptureSource::Window { hwnd } => {
+            let window = Window::from_raw_hwnd(*hwnd as *mut std::ffi::c_void);
+            if !window.is_valid() {
+                return Err("a janela escolhida não existe mais — atualize a lista".into());
+            }
+            Handler::start_free_threaded(Settings::new(
+                window,
+                CursorCaptureSettings::WithCursor,
+                DrawBorderSettings::WithoutBorder,
+                SecondaryWindowSettings::Include,
+                interval,
+                DirtyRegionSettings::Default,
+                ColorFormat::Bgra8,
+                flags,
+            ))
+            .map_err(|e| format!("não foi possível capturar a janela: {e}"))?
+        }
+    };
+
+    Ok(CaptureHandle { control: Some(control), stop, slot })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Not run in CI (no GPU/display) — run manually with
-    /// `cargo test -- --ignored --nocapture` on a real machine.
     #[test]
     #[ignore]
-    fn captures_primary_monitor_at_a_reasonable_rate() {
-        let stats = benchmark_primary_monitor_capture(3).expect("capture failed");
-        println!(
-            "{} frames in {:.2}s (~{:.1} fps), {}x{}, first frame buffer = {} bytes",
-            stats.frame_count,
-            stats.elapsed_secs,
-            stats.fps,
-            stats.width,
-            stats.height,
-            stats.first_frame_buffer_len
-        );
-        assert!(stats.frame_count > 0, "expected at least one frame");
-        assert!(stats.width > 0 && stats.height > 0);
-    }
-
-    /// Not run in CI (no GPU/display) — run manually with
-    /// `cargo test -- --ignored --nocapture` on a real machine, with some
-    /// window in the foreground.
-    #[test]
-    #[ignore]
-    fn captures_foreground_window_at_a_reasonable_rate() {
-        let stats = benchmark_foreground_window_capture(3).expect("capture failed");
-        println!(
-            "{} frames in {:.2}s (~{:.1} fps), {}x{}, first frame buffer = {} bytes",
-            stats.frame_count,
-            stats.elapsed_secs,
-            stats.fps,
-            stats.width,
-            stats.height,
-            stats.first_frame_buffer_len
-        );
-        assert!(stats.frame_count > 0, "expected at least one frame");
-        assert!(stats.width > 0 && stats.height > 0);
-    }
-
-    #[test]
-    #[ignore]
-    fn lists_at_least_one_capturable_window() {
-        let windows = list_capturable_windows().expect("failed to list windows");
-        for w in &windows {
-            println!(
-                "{:>6}x{:<6} {:<24} {}",
-                w.width, w.height, w.process_name, w.title
-            );
+    fn lists_monitors_and_windows() {
+        println!("{:#?}", list_monitors().unwrap());
+        for w in list_capturable_windows().unwrap() {
+            println!("{:>10} {:>5}x{:<5} {:<24} {}", w.hwnd, w.width, w.height, w.process_name, w.title);
         }
-        assert!(!windows.is_empty(), "expected at least one open window");
+    }
+
+    /// Needs a real display/GPU: `cargo test -- --ignored --nocapture`.
+    /// Measures how many frames/s the GPU NV12 path really delivers.
+    #[test]
+    #[ignore]
+    fn captures_primary_monitor_as_nv12() {
+        let slot = FrameSlot::new();
+        let handle = start_capture(
+            &CaptureSource::Monitor { index: 0 },
+            CaptureParams { max_height: 1080, fps: quality::UNLIMITED_FPS },
+            slot.clone(),
+        )
+        .expect("capture failed to start");
+
+        let start = Instant::now();
+        let mut frames = 0;
+        let mut kind = "";
+        while start.elapsed() < Duration::from_secs(3) {
+            if let SlotResult::Frame(f) = slot.take(Duration::from_millis(500)) {
+                frames += 1;
+                kind = match &f.data {
+                    FrameData::Nv12(img) => {
+                        assert_eq!(img.data.len() as u32, img.width * img.height * 3 / 2);
+                        "nv12 (GPU)"
+                    }
+                    FrameData::Bgra { .. } => "bgra (CPU fallback)",
+                };
+            }
+        }
+        handle.stop();
+        println!("{frames} frames in 3s ({kind})");
+        assert!(frames > 0);
     }
 }

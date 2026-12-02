@@ -85,4 +85,24 @@
   vcredist_done:
   Pop $2
   Pop $1
+
+  ; Windows Firewall: allow incoming connections to the app (viewers
+  ; connecting to a broadcast, LAN discovery). Without this rule Windows
+  ; silently drops them on networks marked "Público" — one of the most
+  ; common reasons "it doesn't connect". Only works when the installer
+  ; runs as administrator; otherwise it fails quietly and the app offers a
+  ; "Liberar no firewall" button (one UAC prompt) instead.
+  Push $3
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Streaming"'
+  Pop $3
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Screen Streaming" dir=in action=allow program="$INSTDIR\screen_streaming.exe" enable=yes profile=any'
+  Pop $3
+  Pop $3
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  Push $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Streaming"'
+  Pop $0
+  Pop $0
 !macroend
