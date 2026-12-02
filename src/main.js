@@ -6,6 +6,7 @@ import { setupSourcePicker } from "./js/source-picker.js";
 import { setupQuality } from "./js/quality.js";
 import { setupBroadcast, settingsChanged } from "./js/broadcast.js";
 import { setupWatch } from "./js/watch.js";
+import { setupTutorial } from "./js/tutorial.js";
 
 window.addEventListener("DOMContentLoaded", () => {
   setupTabs();
@@ -14,4 +15,5 @@ window.addEventListener("DOMContentLoaded", () => {
   setupQuality(settingsChanged);
   setupBroadcast();
   setupWatch();
+  setupTutorial();
 });

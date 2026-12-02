@@ -207,6 +207,11 @@ Arquivo: `src-tauri/src/net.rs`.
 
 ### 1.9 Outras novidades
 
+- **Mini tutorial "Como usar"** (`src/js/tutorial.js`). Abre sozinho na
+  primeira vez que o app é aberto depois de instalado: 5 dicas curtas, em
+  linguagem simples, sobre transmitir, assistir, tela cheia e som, e o que
+  fazer se não conectar. A última dica avisa que dá para ver tudo de novo
+  pelo botão "Ajuda", no topo da janela.
 - **Nome do usuário** ("Seu nome", em `src/js/name.js`). Quem transmite vê quem
   está assistindo e quem assiste vê de quem é a transmissão. O padrão é o nome
   do computador.
@@ -220,7 +225,7 @@ Arquivo: `src-tauri/src/net.rs`.
   frente.
 - **Prioridade alta** para as threads de captura e codificação, sempre ativa.
   Um jogo pesado não "rouba" o processador da transmissão.
-- **Testes automáticos**: 18 rápidos e 6 manuais com hardware e rede reais,
+- **Testes automáticos**: 20 rápidos e 6 manuais com hardware e rede reais,
   incluindo um teste de pareamento pelos servidores públicos e um de
   transmissão ponta a ponta.
 
@@ -235,14 +240,14 @@ Arquivo: `src-tauri/src/net.rs`.
 | `src-tauri/src/audio_codec.rs` | Codificava e decodificava Opus (a decodificação acontecia no app de quem assistia). | Só codifica. Quem assiste decodifica no WebRTC nativo. |
 | `src-tauri/src/rtc.rs` | H.264 Baseline. Pedidos de quadro-chave do espectador ignorados. Sem retransmissão. | H.264 **High** (melhor qualidade por bit), com Baseline de reserva. Retransmissão (NACK), pedidos de quadro-chave (PLI/FIR) e estimativa de banda (REMB). Opus estéreo com correção de erro (FEC). Fallback automático de portas e de mDNS. |
 | `src-tauri/src/quality.rs` | Muitas combinações de resolução, FPS e taxa; tabela de taxas de até 24 Mbit/s em 1080p e 100 Mbit/s em 4K, independente do FPS. | **Fixo em 1080p60** (nunca aumenta telas menores), com prioridade alta. Taxa automática por bits por pixel: ~19 Mbit/s em 1080p60. |
-| `src-tauri/src/lib.rs` | Comandos para sessão, preview de vídeo e preview de áudio. | Comandos enxutos: listar fontes e dispositivos de áudio, iniciar, aplicar, parar e firewall. A bandeja e o indicador "ao vivo" foram mantidos. |
+| `src-tauri/src/lib.rs` | Comandos para sessão, preview de vídeo e preview de áudio. | Comandos enxutos: listar fontes e dispositivos de áudio, iniciar, aplicar, parar, consultar a transmissão em andamento, tela cheia da janela e firewall. A bandeja e o indicador "ao vivo" foram mantidos. |
 | `src-tauri/tauri.conf.json` | Janela 800×600. | Janela 1180×780 (mínimo 900×620), centralizada. Argumentos do WebView2 para WebRTC (sem ocultar IPs locais, autoplay de áudio). |
 | `src-tauri/nsis-hooks.nsh` | Só o Visual C++ Redistributable. | Também cria a regra do Firewall na instalação e a remove na desinstalação. |
 | `src-tauri/Cargo.toml` | — | Novas dependências: `aes-gcm`, `pbkdf2`, `sha2` (criptografia do pareamento), TLS nativo do Windows no `tokio-tungstenite`, `igd-next` (UPnP), `tauri-plugin-single-instance` e mais recursos do crate `windows` (Direct3D 11, timer, Shell). |
 | `src/index.html`, `src/styles.css` | Aba "Transmitir" com predefinições e ajustes avançados de qualidade, endereço e código. Aba "Assistir" com campos de servidor e código. | **Transmitir:** escolher a fonte, uma faixa fixa "1080p · 60 fps · até ~19 Mbit/s", o som do computador, o máximo de espectadores e o **código grande** com "Copiar código". Mostra estatísticas ao vivo, a lista de quem assiste e o estado da internet. **Assistir:** um campo para o código e o player em modo "teatro". |
 | `src/js/broadcast.js` | Endereços, código, contagem de espectadores. | Código, estado da internet (UPnP/CGNAT), estatísticas, lista de espectadores com qualidade da conexão, firewall e "Aplicar alterações". |
 | `src/js/quality.js` | Predefinições e opções avançadas. | Só o som: liga/desliga e escolha do dispositivo. |
-| `src/js/watch.js` | Campos de servidor e código; player antigo. | Campo de código, que aceita "123456", "123 456", "123-456" ou texto colado com o código no meio. Usa o player novo. |
+| `src/js/watch.js` | Campos de servidor e código; player antigo. | Campo de código, que aceita "k7pm3qxd", "K7PM 3QXD", "K7PM-3QXD" ou texto colado com o código no meio. Usa o player novo. |
 | `src/js/source-picker.js` | Lista de janelas por título. | Janelas identificadas pelo identificador do Windows (não confunde janelas com o mesmo nome), com busca e botão de atualizar. |
 | `src/js/tabs.js`, `tauri.js`, `main.js` | — | Ajustes: lembra a última aba aberta; funciona fora do app (para a página de navegador); inicialização dos módulos novos. |
 | "Aplicar alterações" | Existia. | Continua existindo, e agora só reinicia a parte que mudou (por exemplo, só o áudio). Ninguém precisa reconectar. |
@@ -274,7 +279,7 @@ Arquivo: `src-tauri/src/net.rs`.
 Foi avaliado e **não é necessário**:
 - O app não guarda nada que precise sobreviver entre computadores: não tem
   contas, histórico nem amigos. As preferências locais (nome, som, volume,
-  modo do player, última aba, último código) ficam no armazenamento local do
+  modo do player, última aba, último código, máximo de espectadores) ficam no armazenamento local do
   próprio app.
 - O que um servidor próprio resolveria é o **encontro dos dois PCs pela
   internet**. Isso foi resolvido sem custo e sem servidor para manter, com os
