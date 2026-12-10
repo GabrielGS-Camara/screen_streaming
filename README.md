@@ -2,195 +2,126 @@
 
 > Até a versão 1.0.3 o app se chamava **Screen Streaming**.
 
-Aplicativo Windows para transmitir a tela (ou uma janela específica) para
-outras pessoas pela internet — feito para jogos, animes e filmes: até 1080p a
-120 fps, com o vídeo indo direto de um PC para o outro. Para conectar, basta um
-código de 8 caracteres (letras e números).
+Aplicativo para Windows que mostra a sua tela (ou uma janela só) para outras
+pessoas pela internet. Foi feito para jogos, animes e filmes. Para alguém
+assistir, basta passar um código de 8 letras e números.
 
-> O que mudou na reformulação (novo / alterado / removido): veja
-> [docs/MUDANCAS.md](docs/MUDANCAS.md).
+## O que dá para fazer
 
-## Funcionalidades
-
-- Capturar a **tela inteira** ou **uma janela** (a lista mostra só as janelas
-  abertas na barra de tarefas e se atualiza sozinha). Se a janela for
-  minimizada, quem assiste vê **"Transmissão pausada"** até ela ser aberta.
-- **Qualidade à escolha:** 360p, 480p, 720p ou 1080p e 15, 30, 60 ou 120 fps
-  (padrão 1080p a 60 fps). A taxa é automática (1080p60: até ~19 Mbit/s) e se
-  adapta sozinha à internet de cada espectador.
-- **Som** opcional (Opus estéreo): com "Tela inteira", tudo que toca no
-  computador; com "Uma janela", **só o som daquela janela** (precisa do
-  Windows 10 versão 2004 ou mais novo).
-- **Vários espectadores** com o mesmo código, com limite opcional (1 a 99) e
-  lista de quem está assistindo (com a qualidade da conexão de cada um).
-- **Foto de perfil** com enquadramento circular, mostrada para quem
-  transmite e, na aba Assistir, em "Assistindo a:" e "Espectadores:". Fica
-  na pasta `perfil` da instalação do app.
-- **Conexão só com o código**, de qualquer rede — sem IP, porta, servidor ou
-  configuração de roteador.
-- **Aplicar alterações** (fonte, qualidade, som) sem derrubar quem está assistindo.
-- Player com **tela cheia**, volume, modo "Fluidez"/"Baixo atraso",
-  estatísticas e reconexão automática.
-- **Atualiza sozinho**: quando sai uma versão nova, o app mostra "Nova versão
-  disponível" e se atualiza com um clique.
+- Mostrar a **tela inteira** ou **uma janela**. Se você minimizar a janela,
+  quem assiste vê "Transmissão pausada" até ela voltar.
+- Escolher a **qualidade**: de 360p a 1080p e de 15 a 120 quadros por segundo.
+  O padrão é 1080p a 60 quadros por segundo.
+- Mandar o **som** junto. Com "Uma janela", vai só o som daquela janela.
+- Várias pessoas assistindo com o mesmo código, com **limite** opcional de 1
+  a 99 pessoas.
+- **Nome e foto de perfil**, que aparecem para quem transmite e para quem
+  assiste.
+- Funciona entre casas e redes diferentes, sem configurar nada.
+- O app **se atualiza sozinho** quando sai uma versão nova.
 
 ## Instalação
 
-Requisitos para **usar** o app (não confundir com os pré-requisitos de
-desenvolvimento mais abaixo, que só valem para quem for compilar o
-código-fonte):
+Você precisa de Windows 10 ou 11 e de internet nos dois computadores.
 
-- Windows 10/11.
-- Internet nos dois computadores.
-- Para transmitir: de preferência uma GPU com encoder H.264 (NVIDIA NVENC,
-  AMD AMF, Intel QuickSync ou o do próprio Windows) — praticamente qualquer PC
-  Windows 10/11 recente, mesmo sem placa de vídeo dedicada. Sem isso, o app
-  usa um codificador por software (mais pesado para o processador).
-
-Passo a passo:
-
-1. Baixe o instalador da versão mais recente pelo link fixo
+1. Baixe o instalador:
    <https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe>
-   e rode-o. Quem tinha o antigo "Screen Streaming" não precisa desinstalar:
-   o instalador remove a versão antiga sozinho e mantém as configurações.
-2. O Windows SmartScreen pode avisar "O Windows protegeu o computador" por o
-   instalador não ser assinado digitalmente — clique em "Mais informações" e
-   depois "Executar assim mesmo".
-3. Pronto — não é preciso instalar mais nada separadamente. O instalador já
-   cuida de tudo que o app precisa em tempo de execução:
-   - As **DLLs do FFmpeg** (encoding por hardware) vêm embutidas no próprio
-     instalador.
-   - O **Opus** (áudio) está compilado direto dentro do executável — nenhum
-     arquivo separado.
-   - O **Visual C++ Redistributable** é instalado automaticamente nos
-     bastidores, mas só se a máquina ainda não tiver um (a maioria já tem).
-   - O **WebView2 Runtime** (motor que desenha a interface) já vem no
-     Windows 11; no Windows 10 sem ele, o próprio instalador baixa e instala
-     — só precisa de internet nesse passo específico.
-4. Se o app não abrir depois de instalado reclamando de alguma DLL faltando,
-   o motivo mais comum é o antivírus removendo por engano um dos arquivos de
-   codec (falso positivo conhecido com nomes como "avcodec") — adicione uma
-   exceção para a pasta de instalação e instale de novo.
+2. Abra o arquivo baixado. Se aparecer "O Windows protegeu o computador",
+   clique em **Mais informações** e depois em **Executar assim mesmo**.
+3. Pronto. Quem tinha o antigo "Screen Streaming" não precisa desinstalar
+   nada: o instalador troca a versão antiga sozinho e mantém as
+   configurações.
+
+## Primeiro uso
+
+- Escreva o seu nome no campo do topo da janela. É assim que os outros sabem
+  quem você é.
+- Para pôr uma foto, clique no círculo ao lado do nome, escolha uma imagem,
+  arraste para posicionar, aproxime pela barra ou pela rodinha do mouse e
+  clique em **Salvar foto**. O que aparece dentro do círculo é o que os
+  outros vão ver.
+- O botão **Ajuda** abre de novo o tutorial.
 
 ## Como usar
 
 ### Transmitir sua tela
 
-1. Abra o app na aba **Transmitir**.
+1. Abra a aba **Transmitir**.
 2. Escolha "Tela inteira" ou "Uma janela" (clique na janela, na lista).
 3. Deixe "Transmitir o som" ligado se quiser enviar o som. Com "Uma janela",
    vai só o som dela (Discord, música etc. ficam de fora).
 4. Em **Transmissão**, escolha a resolução e os quadros por segundo, se
-   quiser mudar do padrão (1080p, 60 fps).
+   quiser mudar do padrão (1080p, 60 fps). Se a imagem travar para quem
+   assiste, escolha uma qualidade menor.
 5. Se quiser, marque **Limitar espectadores** e escolha o máximo (1 a 99).
 6. Clique em **Iniciar transmissão** e passe o **código de 8 caracteres** que
    aparece para quem vai assistir (botão "Copiar código").
-7. A captura começa quando a primeira pessoa conecta. Pode trocar a fonte, a
-   qualidade ou o som e clicar em **Aplicar alterações** sem que ninguém
-   precise reconectar.
+7. Pode trocar a fonte, a qualidade ou o som durante a transmissão e clicar
+   em **Aplicar alterações**, sem que ninguém precise reconectar.
 8. **Parar transmissão** encerra para todo mundo.
 
 ### Assistir a uma transmissão
 
 1. Na aba **Assistir**, digite o código que recebeu (maiúsculas ou minúsculas,
    com ou sem espaço) e clique em **Assistir**.
-2. Atalhos: **F** tela cheia (Esc sai) · **M** mudo · **↑/↓** volume ·
+2. Do lado do vídeo aparecem quem está transmitindo ("Assistindo a:") e quem
+   mais está assistindo ("Espectadores:").
+3. Atalhos: **F** tela cheia (Esc sai) · **M** mudo · **↑/↓** volume ·
    **S** estatísticas · duplo clique: tela cheia.
-3. **Sair** encerra só a sua conexão.
+4. **Sair** encerra só a sua conexão.
 
-### Se não conectar
+### Atualizações
 
-- Na primeira transmissão o Windows pode pedir permissão no Firewall —
-  permita (ou use o botão "Liberar no firewall" que o app mostra).
-- Em redes muito restritas dos dois lados (CGNAT de operadora, rede de
-  empresa/faculdade), instalem nos dois computadores uma VPN gratuita como
-  **Radmin VPN**, **ZeroTier** ou **Tailscale** — o app usa ela sozinho.
-- Não transmita e assista com som no mesmo computador: o som tocado é
-  capturado de novo (eco). O player já começa mudo nesse caso.
+Quando sai uma versão nova, o app mostra "Nova versão disponível". Clique em
+**Atualizar agora**: ele baixa, instala e abre de novo sozinho.
 
-## Como funciona
+### Se algo der errado
 
-- **Backend:** Rust (via [Tauri](https://tauri.app)). Captura com Windows
-  Graphics Capture, conversão de imagem na GPU (Direct3D 11), H.264 por
-  hardware (NVENC/AMF/QuickSync/Media Foundation, com openh264 de reserva),
-  áudio do sistema por WASAPI + Opus.
-- **Transporte:** WebRTC — o vídeo vai direto de um PC para o outro (STUN,
-  IPv6, UPnP). Quem assiste usa o WebRTC nativo do WebView2 (decodificação na
-  GPU, buffer anti-engasgo, recuperação de perdas).
-- **Pareamento:** o código de 8 caracteres vira o nome de uma sala e uma chave de
-  criptografia; os dois PCs trocam os dados de conexão (criptografados) por
-  três servidores MQTT públicos ao mesmo tempo. Por eles passam também as
-  mensagens pequenas da transmissão (pausa, lista de espectadores e fotos de
-  perfil); vídeo e som nunca. Detalhes em `src-tauri/src/relay.rs`.
-- **UI:** HTML/CSS/JS no WebView2.
+- **Não conecta:** na primeira transmissão o Windows pode pedir permissão no
+  Firewall. Permita, ou use o botão "Liberar no firewall" que o app mostra.
+- **Continua sem conectar:** algumas redes (de certas operadoras de internet,
+  de empresa ou de faculdade) bloqueiam a conexão direta. Instalem nos dois
+  computadores uma VPN gratuita como **Radmin VPN**, **ZeroTier** ou
+  **Tailscale**; o app usa ela sozinho.
+- **Eco no som:** não transmita e assista com som no mesmo computador, porque o
+  som tocado é capturado de novo. O app já começa mudo nesse caso.
+- **O app não abre depois de instalado:** às vezes o antivírus apaga um
+  arquivo do app por engano. Adicione uma exceção para a pasta do app e
+  instale de novo.
 
-## Desenvolvimento
+## Mandar o app para outras pessoas
 
-Tudo nesta seção só é necessário para **compilar o código-fonte** — quem só
-vai usar o app instala o `.exe` da seção "Instalação" acima e não precisa de
-nada disso.
+**1. O link para mandar.** É sempre este, e baixa sempre a versão mais nova,
+então não precisa trocar quando sair outra:
 
-Pré-requisitos:
+<https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe>
 
-- [Rust](https://www.rust-lang.org/tools/install) (o instalador do `rustup`
-  no Windows já oferece para instalar o linker/Build Tools da Visual Studio
-  que o toolchain padrão precisa — aceite essa opção) e
-  [Node.js](https://nodejs.org/).
-- LLVM/libclang — necessário para o `bindgen` de algumas dependências
-  nativas (ex: FFmpeg).
-- As **DLLs do FFmpeg** (build LGPL "shared", mesma versão major usada em
-  `src-tauri/Cargo.toml` — `ffmpeg-next = "9"`) — necessárias em tempo de
-  execução para o encoder de hardware funcionar. Deixe-as em algum diretório
-  no `PATH`, ou copie para `src-tauri/ffmpeg-bin/*.dll` (pasta gitignored,
-  precisa criar manualmente — é também de onde `npm run build` empacota as
-  DLLs no instalador).
+**2. Para achar o link no GitHub:**
 
-Só necessário se for gerar o instalador (`npm run build`), não para
-`npm run tauri dev`:
+1. Abra <https://github.com/GabrielGS-Camara/screen_streaming>.
+2. Na coluna da direita, clique em **Releases** (ou no selo **Latest**).
+3. Em **Assets**, clique com o botão direito em **Screen-Sharing-Setup.exe**
+   e escolha **Copiar endereço do link**.
 
-- O instalador oficial do **Visual C++ Redistributable x64**
-  ([aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe))
-  salvo em `src-tauri/vcredist/vc_redist.x64.exe` (pasta gitignored, mesma
-  ideia da `ffmpeg-bin/`) — `npm run build` empacota esse arquivo no
-  instalador, que passa a instalá-lo automaticamente em quem não tiver (ver
-  `nsis-hooks.nsh`).
+Esse link aponta para aquela versão específica; o link do item 1 serve para
+qualquer versão.
 
-```bash
-npm install
-npm run tauri dev
+**3. O que mandar** (é só copiar e colar):
+
+```text
+Instala o Screen Sharing para a gente ver a tela um do outro:
+https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe
+
+1. Abre o arquivo baixado (Screen-Sharing-Setup.exe, uns 73 MB).
+2. Se aparecer "O Windows protegeu o computador", clica em "Mais informações" e depois em "Executar assim mesmo".
+3. Depois de instalado, coloca seu nome no topo da janela (e uma foto, se quiser, clicando no círculo ao lado).
+4. Para assistir: vai na aba "Assistir", cola o código de 8 letras que eu te mandar e clica em "Assistir".
+Novas versões chegam sozinhas, não precisa baixar de novo.
 ```
 
-Testes: `cargo test` (dentro de `src-tauri/`) roda os testes rápidos;
-`cargo test -- --ignored --nocapture` roda os testes reais, que precisam de
-tela/GPU/rede de verdade (entre eles, o pareamento pelos servidores públicos
-e uma transmissão de ponta a ponta — `SS_E2E_SECS` define a duração,
-`SS_E2E_AUDIO=1` liga o som).
+**4. Quem tem a versão antiga** (Screen Streaming 1.0.x) precisa instalar
+pelo link uma vez, porque a versão antiga não sabe se atualizar. O instalador
+remove a versão antiga sozinho e mantém as configurações.
 
-Build do instalador (Windows, NSIS): `npm run build` — gera o instalador
-assinado em `src-tauri/target/release/bundle/nsis/`. Precisa da chave de
-assinatura (ver abaixo).
-
-## Lançar uma versão (atualização automática)
-
-Os apps instalados consultam
-`releases/latest/download/latest.json` deste repositório e se atualizam a
-partir dele (plugin updater do Tauri; configuração em
-`plugins.updater` no `tauri.conf.json`).
-
-1. Mude a versão em `package.json`, `package-lock.json`,
-   `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`; faça o commit e o
-   push na `main`.
-2. Rode `npm run release -- "O que mudou nesta versão"`. O script
-   (`scripts/release.mjs`) gera o instalador assinado e cria o Release
-   `v<versão>` no GitHub com `Screen-Sharing-Setup.exe` e `latest.json`.
-   Precisa do `gh` com login feito.
-
-**Chave de assinatura:** fica fora do repositório, em
-`%USERPROFILE%\.tauri\screen-sharing.key` (ou no caminho de
-`TAURI_SIGNING_PRIVATE_KEY_PATH`). Os apps só instalam atualizações
-assinadas com ela. **Guarde uma cópia de segurança**: se ela se perder, quem
-já tem o app precisa baixar e instalar a próxima versão manualmente.
-
-O `identifier` (`com.gabrielcamara.screenstreaming`) continua o do nome
-antigo de propósito: é ele que mantém as configurações dos usuários e o
-vínculo das atualizações. Não mude.
+**5. Daqui para frente:** quem já tem o app vê "Nova versão disponível" a
+cada versão nova e atualiza com um clique. Não precisa mandar nada.

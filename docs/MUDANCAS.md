@@ -19,7 +19,7 @@
   <https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe>
   sempre baixa a versão mais recente.
 - **Lançar uma versão** virou um comando: `npm run release -- "O que mudou"`
-  (`scripts/release.mjs`). Detalhes no README.
+  (`scripts/release.mjs`). Detalhes em [DESENVOLVIMENTO.md](DESENVOLVIMENTO.md).
 - **Ícone do instalador:** o arquivo do instalador agora mostra o logo do app
   no Explorador, em vez do ícone padrão do NSIS.
 
