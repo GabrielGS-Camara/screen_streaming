@@ -7,12 +7,12 @@ use crate::capture::CaptureSource;
 /// the monitor's refresh rate) is encoded.
 pub const UNLIMITED_FPS: u32 = 0;
 
-/// The fixed quality every broadcast uses: 1080p at 60 fps (at least
-/// what Discord's best "60 fps" stream offers), automatic bitrate. Two
-/// people on different home connections is the only scenario, so there's
-/// nothing for the user to tune: the sender adapts the bitrate per viewer
-/// (see `RateController` in broadcast.rs) and never upscales smaller
-/// sources.
+/// The quality a broadcast uses unless the broadcaster picks another one in
+/// "Transmissão" (360p/480p/720p/1080p, 15/30/60/120 fps): 1080p at 60 fps,
+/// at least what Discord's best "60 fps" stream offers. The bitrate is
+/// always automatic: derived from the choice (see [`auto_bitrate_bps`]) and
+/// lowered per viewer when their network can't keep up (`RateController`
+/// in broadcast.rs). Smaller sources are never upscaled.
 pub const DEFAULT_HEIGHT: u32 = 1080;
 pub const DEFAULT_FPS: u32 = 60;
 
@@ -26,9 +26,9 @@ fn yes() -> bool {
     true
 }
 
-/// Everything the "Transmitir" screen sends when starting or applying.
-/// The screen only sends the source and the audio choice; the rest keeps
-/// the fixed defaults above (still overridable, e.g. by tests).
+/// Everything the "Transmitir" screen sends when starting or applying:
+/// source, resolution, fps and sound. Missing fields keep the defaults
+/// above.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamSettings {
@@ -130,7 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_only_sends_source_and_audio() {
+    fn takes_the_quality_the_broadcaster_picked() {
+        let s: StreamSettings = serde_json::from_value(serde_json::json!({
+            "source": {"type": "window", "hwnd": 42},
+            "resolutionHeight": 720,
+            "fps": 120,
+            "audio": false,
+        }))
+        .unwrap();
+        assert_eq!((s.resolution_height, s.fps, s.nominal_fps()), (720, 120, 120));
+    }
+
+    #[test]
+    fn defaults_to_1080p60_when_not_picked() {
         let s: StreamSettings = serde_json::from_value(serde_json::json!({
             "source": {"type": "monitor", "index": 0},
             "audio": true,

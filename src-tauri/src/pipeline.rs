@@ -87,6 +87,10 @@ pub struct VideoControl {
     /// Bitrate the network can currently take (minimum over viewers), in
     /// bit/s; 0 = no estimate yet.
     pub network_bitrate: AtomicU64,
+    /// The shared window is minimized ("Transmissão pausada"): keep
+    /// repeating the last picture and ignore whatever Windows delivers
+    /// while it animates to/from the taskbar.
+    pub source_paused: AtomicBool,
 }
 
 impl VideoControl {
@@ -95,6 +99,7 @@ impl VideoControl {
             keyframe_requested: AtomicBool::new(false),
             last_keyframe_request: Mutex::new(None),
             network_bitrate: AtomicU64::new(0),
+            source_paused: AtomicBool::new(false),
         })
     }
 
@@ -241,7 +246,17 @@ fn run_video_encoder(
     let mut payloader = H264Payloader::default();
 
     while !stop.load(Ordering::Relaxed) {
-        let (image, captured_at) = match slot.take(Duration::from_millis(100)) {
+        let taken = match slot.take(Duration::from_millis(100)) {
+            SlotResult::Frame(frame) if control.source_paused.load(Ordering::Relaxed) => {
+                slot.recycle(match frame.data {
+                    FrameData::Nv12(img) => img.data,
+                    FrameData::Bgra { data, .. } => data,
+                });
+                SlotResult::Timeout
+            }
+            other => other,
+        };
+        let (image, captured_at) = match taken {
             SlotResult::Frame(frame) => {
                 let image = match frame.data {
                     FrameData::Nv12(img) => img,
@@ -406,22 +421,40 @@ impl AudioPipeline {
     }
 }
 
+/// Starts capturing and encoding sound from `target`. Returns an error
+/// (instead of a silent pipeline) when the capture can't be opened, e.g. a
+/// Windows too old for per-window sound.
 pub fn start_audio(
-    device_id: Option<String>,
+    target: audio_capture::AudioTarget,
     clock: MediaClock,
     out: broadcast::Sender<Arc<AudioPacketOut>>,
 ) -> Result<AudioPipeline, BoxError> {
     let stop = Arc::new(AtomicBool::new(false));
     let (raw_tx, raw_rx) = std::sync::mpsc::sync_channel::<audio_capture::CapturedAudio>(8);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
     let capture_stop = stop.clone();
     // Where sample 0 of this capture sits on the broadcast clock.
     let start_ticks = clock.audio_ticks(Instant::now());
     let capture = std::thread::Builder::new().name("audio-capture".into()).spawn(move || {
-        if let Err(e) = audio_capture::capture_system_audio_until_stopped(device_id.as_deref(), capture_stop, raw_tx) {
+        let ready = move |r| {
+            let _ = ready_tx.send(r);
+        };
+        if let Err(e) = audio_capture::capture_audio_until_stopped(&target, capture_stop, raw_tx, ready) {
             eprintln!("[pipeline] audio capture error: {e}");
         }
     })?;
+    match ready_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(())) => {}
+        Ok(Err(message)) => {
+            let _ = capture.join();
+            return Err(message.into());
+        }
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            return Err("o som não respondeu".into());
+        }
+    }
 
     let encode_stop = stop.clone();
     let encode = std::thread::Builder::new().name("audio-encode".into()).spawn(move || {

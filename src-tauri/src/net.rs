@@ -134,7 +134,7 @@ pub async fn open_router_ports() -> (InternetAccess, PortMappings) {
     let lease = 4 * 3600;
     for port in MEDIA_PORT_BASE..MEDIA_PORT_BASE + MEDIA_PORT_COUNT {
         let udp = SocketAddr::new(local_ip, port);
-        if gateway.add_port(PortMappingProtocol::UDP, port, udp, lease, "screen_streaming").await.is_ok() {
+        if gateway.add_port(PortMappingProtocol::UDP, port, udp, lease, "Screen Sharing").await.is_ok() {
             mapped.push((PortMappingProtocol::UDP, port));
         }
     }
@@ -152,7 +152,7 @@ pub async fn open_router_ports() -> (InternetAccess, PortMappings) {
 }
 
 /// Name of the Windows Firewall rule the app (or its installer) creates.
-pub const FIREWALL_RULE_NAME: &str = "Screen Streaming";
+pub const FIREWALL_RULE_NAME: &str = "Screen Sharing";
 
 fn netsh(args: &[&str]) -> Option<std::process::Output> {
     use std::os::windows::process::CommandExt;

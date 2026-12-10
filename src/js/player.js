@@ -14,6 +14,7 @@
 
 import { ViewerRelay, randomHex, findCode, formatCode } from './relay.js';
 import { invoke } from './tauri.js';
+import { isPhoto } from './avatar.js';
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 3000, 5000, 5000, 8000, 10000];
 
@@ -28,6 +29,11 @@ export function createPlayerView(container) {
   container.innerHTML = `
     <video class="sp-video" autoplay playsinline></video>
     <div class="sp-message" data-role="message"></div>
+    <div class="sp-paused" data-role="paused" role="status" hidden>
+      <span class="sp-paused-icon" aria-hidden="true"></span>
+      <strong>Transmissão pausada</strong>
+      <span>Quem está transmitindo minimizou a janela. A imagem volta sozinha quando ela for aberta de novo.</span>
+    </div>
     <button type="button" class="sp-unmute" data-role="unmute" hidden>🔊 Clique para ativar o som</button>
     <pre class="sp-stats" data-role="stats" hidden></pre>
     <div class="sp-controls" data-role="controls">
@@ -48,6 +54,7 @@ export function createPlayerView(container) {
     container,
     video: container.querySelector('video'),
     message: q('message'),
+    paused: q('paused'),
     unmute: q('unmute'),
     stats: q('stats'),
     controls: q('controls'),
@@ -163,7 +170,8 @@ export function createPlayerView(container) {
 export class StreamPlayer {
   /**
    * @param {object} view from createPlayerView
-   * @param {object} callbacks { onStatus(state, text), onEnded(reason) }
+   * @param {object} callbacks { onStatus(state, text), onEnded(reason),
+   *   onPaired(hostName, hostPhoto), onViewers([{ id, name, photo, you }]) }
    */
   constructor(view, callbacks = {}) {
     this.view = view;
@@ -178,6 +186,11 @@ export class StreamPlayer {
     this.lastStats = null;
     this.target = null;
     this.hasPlayed = false;
+    this.stateSeq = -1;
+    this.viewers = [];
+    this.you = null;
+    this.photos = new Map(); // viewer id → photo (data: URL)
+    this.photoAsked = new Map(); // viewer id → when it was last asked for
     view.mode.addEventListener('change', () => {
       localStorage.setItem('sp-mode', view.mode.value);
       this.applyLatencyMode();
@@ -190,7 +203,7 @@ export class StreamPlayer {
     this.cb.onStatus?.(state, text);
   }
 
-  /** target: { code, name } */
+  /** target: { code, name, photo } */
   start(target) {
     this.stop(true);
     this.target = target;
@@ -201,12 +214,21 @@ export class StreamPlayer {
 
   async connect() {
     if (this.stopped) return;
-    const { code, name } = this.target;
+    const { code, name, photo } = this.target;
     this.status('connecting', this.attempt ? 'Reconectando…' : 'Procurando a transmissão…');
     this.closeRelay();
     const relay = new ViewerRelay(code, this.viewerId, (body) => this.onSignal(relay, body));
     this.relay = relay;
     this.paired = false;
+    // A new connection starts from scratch: the broadcaster sends the
+    // pause state and the viewer list again.
+    this.stateSeq = -1;
+    this.showPaused(false);
+    this.viewers = [];
+    this.you = null;
+    this.photos.clear();
+    this.photoAsked.clear();
+    this.cb.onViewers?.([]);
     try {
       await relay.open();
     } catch (e) {
@@ -221,7 +243,7 @@ export class StreamPlayer {
     // "join" is repeated until the broadcaster answers: the public servers
     // don't keep messages, and one may be lost while a link reconnects.
     for (let i = 0; i < 6 && this.relay === relay && !this.paired; i++) {
-      relay.send({ t: 'join', name: name || undefined });
+      relay.send({ t: 'join', name: name || undefined, photo: isPhoto(photo) ? photo : undefined });
       await new Promise((r) => setTimeout(r, 2000));
     }
     if (this.relay === relay && !this.paired && !this.stopped) {
@@ -235,9 +257,19 @@ export class StreamPlayer {
       if (this.paired) return;
       this.paired = true;
       const who = msg.name ? ` de ${msg.name}` : '';
-      this.cb.onPaired?.(msg.name || null);
+      this.cb.onPaired?.(msg.name || null, isPhoto(msg.photo) ? msg.photo : null);
       this.status('connecting', `Transmissão${who} encontrada, preparando o vídeo…`);
       this.createPeer();
+    } else if (msg.t === 'relay' && msg.payload?.kind === 'state') {
+      this.setPaused(msg.payload);
+    } else if (msg.t === 'relay' && msg.payload?.kind === 'viewers') {
+      this.setViewers(msg.payload);
+    } else if (msg.t === 'relay' && msg.payload?.kind === 'photo') {
+      const { id, photo } = msg.payload;
+      if (Number.isInteger(id) && isPhoto(photo)) {
+        this.photos.set(id, photo);
+        this.emitViewers();
+      }
     } else if (msg.t === 'relay') {
       if (!this.paired) {
         // The offer overtook "paired" through a faster server.
@@ -250,6 +282,55 @@ export class StreamPlayer {
     } else if (msg.t === 'error') {
       this.fail(msg.message || 'Erro ao conectar.', false);
     }
+  }
+
+  /** "Transmissão pausada" while the broadcaster's shared window is
+   *  minimized. The broadcaster repeats the state every few seconds; `seq`
+   *  keeps an older repeat (through a slower server) from undoing a newer
+   *  change. */
+  setPaused({ paused, seq }) {
+    if (typeof seq !== 'number' || seq < this.stateSeq) return;
+    this.stateSeq = seq;
+    this.showPaused(!!paused);
+  }
+
+  /** "Espectadores:" — names come in a small list (repeated every few
+   *  seconds); photos arrive once each, and a missing one is asked for. */
+  setViewers({ you, viewers }) {
+    if (!Array.isArray(viewers)) return;
+    this.you = Number.isInteger(you) ? you : null;
+    this.viewers = viewers
+      .filter((v) => Number.isInteger(v?.id) && typeof v.name === 'string')
+      .map((v) => ({ id: v.id, name: v.name.slice(0, 40), hasPhoto: !!v.hasPhoto }));
+    const now = performance.now();
+    for (const v of this.viewers) {
+      if (!v.hasPhoto || v.id === this.you || this.photos.has(v.id)) continue;
+      // Photos are sent right when someone joins: give one a moment to
+      // arrive before asking for it again.
+      if (!this.photoAsked.has(v.id)) {
+        this.photoAsked.set(v.id, now);
+        continue;
+      }
+      if (now - this.photoAsked.get(v.id) < 4000) continue;
+      this.photoAsked.set(v.id, now);
+      this.sendRelay({ kind: 'need_photo', id: v.id });
+    }
+    this.emitViewers();
+  }
+
+  emitViewers() {
+    const own = isPhoto(this.target?.photo) ? this.target.photo : null;
+    this.cb.onViewers?.(this.viewers.map((v) => ({
+      id: v.id,
+      name: v.name,
+      you: v.id === this.you,
+      photo: v.id === this.you ? own : this.photos.get(v.id) ?? null,
+    })));
+  }
+
+  showPaused(paused) {
+    this.view.paused.hidden = !paused;
+    this.view.container.classList.toggle('sp-is-paused', paused);
   }
 
   sendRelay(payload) {
@@ -453,6 +534,7 @@ export class StreamPlayer {
     // and the code box are.
     if (document.fullscreenElement === this.view.container) document.exitFullscreen().catch(() => {});
     this.view.unmute.hidden = true;
+    this.showPaused(false);
     this.view.stats.textContent = '';
     if (!silent) this.status('idle', '');
   }

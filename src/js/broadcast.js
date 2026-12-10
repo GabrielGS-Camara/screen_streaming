@@ -6,13 +6,24 @@ import { getSource, describeSource } from "./source-picker.js";
 import { getQualitySettings } from "./quality.js";
 import { getUserName } from "./name.js";
 import { formatCode } from "./relay.js";
+import { createAvatar } from "./avatar.js";
 
-// Slider stops for "Máximo de espectadores" (null = no cap).
-const MAX_VIEWERS_STOPS = [1, 2, 5, 10, null];
+const VIEWER_LIMIT_KEY = "ss-viewer-limit";
+const MAX_VIEWERS = 99;
 
 const $ = (id) => document.getElementById(id);
 let live = false;
 let info = null;
+/** The settings the running broadcast actually uses (what was last
+ *  started or applied, not what the pickers show right now). */
+let applied = null;
+/** The shared window is minimized (the backend says so as soon as the
+ *  broadcast starts — possibly before `start_broadcast` returns). */
+let sourcePaused = false;
+/** Viewers' photos (from "viewer_joined") and their avatar elements, kept
+ *  so the list, redrawn every second, doesn't rebuild the images. */
+const viewerPhotos = new Map();
+const viewerAvatars = new Map();
 
 function setStatus(text, kind = "") {
   const el = $("broadcast-status");
@@ -20,8 +31,22 @@ function setStatus(text, kind = "") {
   el.className = "status" + (kind ? ` is-${kind}` : "");
 }
 
+/** "Ao vivo", or "Pausada" while the shared window is minimized. */
+function showLiveStatus() {
+  if (sourcePaused) setStatus("Pausada: a janela está minimizada. Quem assiste vê “Transmissão pausada”.", "warn");
+  // After a page reload the pickers don't know the running source.
+  else setStatus(applied ? `Ao vivo — ${describeSource()}` : "Ao vivo", "success");
+}
+
+function clampViewers(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? Math.min(MAX_VIEWERS, Math.max(1, n)) : null;
+}
+
+/** The viewer cap, or null for no cap ("Limitar espectadores" unchecked). */
 function maxViewers() {
-  return MAX_VIEWERS_STOPS[Number($("max-viewers-slider").value)];
+  if (!$("limit-viewers").checked) return null;
+  return clampViewers($("max-viewers-input").value) ?? clampViewers($("max-viewers-slider").value);
 }
 
 function collectSettings() {
@@ -30,10 +55,12 @@ function collectSettings() {
   return { source, ...getQualitySettings() };
 }
 
-/** True while this PC broadcasts with sound — watching here at the same
- *  time would play the sound back into the capture (echo loop). */
+/** True while this PC broadcasts the whole computer's sound — watching
+ *  here at the same time would play the sound back into the capture (echo
+ *  loop). A single window's sound doesn't include this app's player. */
 export function isBroadcastingAudio() {
-  return live && getQualitySettings().audio;
+  const s = applied ?? collectSettings();
+  return live && !!s?.audio && s.source.type === "monitor";
 }
 
 /** Called by the source/quality pickers whenever something changes. */
@@ -43,11 +70,14 @@ export function settingsChanged() {
 
 function setLive(isLive) {
   live = isLive;
-  $("broadcast-idle").hidden = isLive;
-  $("broadcast-live").hidden = !isLive;
+  $("live-card").classList.toggle("is-live", isLive);
   $("apply-broadcast-settings").disabled = true;
   if (!isLive) {
     info = null;
+    applied = null;
+    viewerPhotos.clear();
+    viewerAvatars.clear();
+    $("firewall-card").hidden = true;
     $("viewer-list").innerHTML = "";
     $("net-status").innerHTML = "";
     for (const id of ["stat-resolution", "stat-fps", "stat-bitrate", "stat-encoder"]) $(id).textContent = "—";
@@ -106,7 +136,9 @@ function renderStats(stats) {
           v.lossPercent > 0.5 ? `perda ${v.lossPercent.toFixed(1)}%` : null,
           v.limitKbps ? `rede limita a ${(v.limitKbps / 1000).toFixed(1)} Mb/s` : null,
         ].filter(Boolean).join(" · ");
-    li.innerHTML = `<span class="net-dot ${quality}"></span><span class="viewer-name"></span><span class="viewer-meta"></span>`;
+    li.innerHTML = `<span class="viewer-name"></span><span class="viewer-meta"></span><span class="net-dot ${quality}"></span>`;
+    if (!viewerAvatars.has(v.id)) viewerAvatars.set(v.id, createAvatar(v.name, viewerPhotos.get(v.id), 30));
+    li.prepend(viewerAvatars.get(v.id));
     li.querySelector(".viewer-name").textContent = v.name;
     li.querySelector(".viewer-meta").textContent = meta;
     list.appendChild(li);
@@ -131,9 +163,12 @@ async function start() {
   }
   const button = $("start-broadcast");
   button.disabled = true;
+  sourcePaused = false;
   setStatus("Conectando à internet…");
   try {
-    showLive(await invoke("start_broadcast", { settings, name: getUserName(), maxViewers: maxViewers() }));
+    const started = await invoke("start_broadcast", { settings, name: getUserName(), maxViewers: maxViewers() });
+    applied = settings;
+    showLive(started);
   } catch (err) {
     setStatus(String(err), "error");
   } finally {
@@ -161,7 +196,8 @@ async function apply() {
   $("apply-broadcast-settings").disabled = true;
   try {
     await invoke("apply_broadcast_settings", { settings });
-    setStatus(`Ao vivo — ${describeSource()}`, "success");
+    applied = settings;
+    showLiveStatus();
   } catch (err) {
     setStatus(String(err), "error");
   }
@@ -201,6 +237,18 @@ function onEvent(event) {
     case "warning":
       setStatus(event.message, "error");
       break;
+    case "viewer_joined":
+      if (event.photo) viewerPhotos.set(event.id, event.photo);
+      viewerAvatars.delete(event.id);
+      break;
+    case "viewer_left":
+      viewerPhotos.delete(event.id);
+      viewerAvatars.delete(event.id);
+      break;
+    case "source_paused":
+      sourcePaused = event.paused;
+      if (live) showLiveStatus();
+      break;
     case "ended":
       if (live) {
         setLive(false);
@@ -219,21 +267,55 @@ function showLive(broadcastInfo) {
   $("share-code").textContent = formatCode(info.code);
   setLive(true);
   renderNetwork(null);
-  setStatus("Ao vivo", "success");
+  showLiveStatus();
   checkFirewall();
 }
 
-export function setupBroadcast() {
+function setupViewerLimit() {
+  const checkbox = $("limit-viewers");
   const slider = $("max-viewers-slider");
-  const saved = localStorage.getItem("ss-max-viewers");
-  if (saved !== null && saved >= 0 && saved < MAX_VIEWERS_STOPS.length) slider.value = saved;
-  const updateSlider = () => {
-    const v = maxViewers();
-    $("max-viewers-value").textContent = v == null ? "Ilimitado" : String(v);
-    localStorage.setItem("ss-max-viewers", slider.value);
-  };
-  slider.addEventListener("input", updateSlider);
-  updateSlider();
+  const input = $("max-viewers-input");
+  localStorage.removeItem("ss-max-viewers"); // old 1/2/5/10/∞ slider
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEWER_LIMIT_KEY) || "null");
+    if (saved) {
+      checkbox.checked = !!saved.on;
+      const n = clampViewers(saved.max);
+      if (n) slider.value = input.value = String(n);
+    }
+  } catch {
+    /* ignore a corrupt value */
+  }
+  const save = () =>
+    localStorage.setItem(VIEWER_LIMIT_KEY, JSON.stringify({ on: checkbox.checked, max: clampViewers(slider.value) }));
+  const showRow = () => ($("viewer-limit-row").hidden = !checkbox.checked);
+
+  checkbox.addEventListener("change", () => {
+    showRow();
+    save();
+  });
+  slider.addEventListener("input", () => {
+    input.value = slider.value;
+    save();
+  });
+  // Typing: follow along while the number is valid, tidy up when leaving.
+  input.addEventListener("input", () => {
+    const n = Number(input.value);
+    if (Number.isInteger(n) && n >= 1 && n <= MAX_VIEWERS) {
+      slider.value = String(n);
+      save();
+    }
+  });
+  input.addEventListener("change", () => {
+    const n = clampViewers(input.value) ?? Number(slider.value);
+    input.value = slider.value = String(n);
+    save();
+  });
+  showRow();
+}
+
+export function setupBroadcast() {
+  setupViewerLimit();
   invoke("current_broadcast")
     .then((running) => {
       if (!running || live) return;

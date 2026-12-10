@@ -1,11 +1,12 @@
 {
   "name": "screen_streaming",
   "private": true,
-  "version": "1.0.3",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "build": "tauri build"
+    "build": "node scripts/release.mjs --build-only",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

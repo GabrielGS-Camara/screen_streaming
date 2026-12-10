@@ -370,11 +370,11 @@ body {
   outline-offset: 2px;
 }
 
-/* Number-of-viewers slider — a handful of discrete stops (1/2/5/10/
-   Ilimitado), not a free-form range, so JS snaps it to `step="1"` over an
-   index into that list rather than reading raw slider values directly. */
+/* Number-of-viewers slider (1–99, next to a box to type the number). */
 .slider {
   appearance: none;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   height: 6px;
   border-radius: 999px;
@@ -470,6 +470,12 @@ body {
   color: var(--color-danger);
 }
 
+/* "Pausada": the shared window is minimized. */
+.status.is-warn {
+  color: #f3c969;
+  font-weight: 600;
+}
+
 /* "Conectado — transmitindo."/"Recebendo transmissão." — the one moment
    that matters most on either screen, so it gets a pill with a pulsing dot
    instead of blending in as plain text. */
@@ -562,8 +568,8 @@ body {
 /* ─────────────────────────────── Source picker ─────────────────────────── */
 
 .window-list {
-  margin-top: 10px;
   max-height: 210px;
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
@@ -572,8 +578,7 @@ body {
 }
 
 .window-option {
-  display: flex;
-  flex-direction: column;
+  display: block;
   width: 100%;
   text-align: left;
   appearance: none;
@@ -596,40 +601,23 @@ body {
 }
 
 .window-option-title {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 600;
 }
 
-.window-option-process {
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-
 .window-list .card-hint {
   margin: 8px;
 }
 
-/* ──────────────────────────────── Quality (fixed) ──────────────────────── */
-
-.quality-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.quality-badge {
-  padding: 5px 12px;
-  border-radius: 999px;
-  font-weight: 700;
-  font-size: 13px;
-  background: rgba(149, 135, 255, 0.14);
-  border: 1px solid rgba(149, 135, 255, 0.45);
-}
+/* ──────────────────────────────── Sound ────────────────────────────────── */
 
 .audio-row {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
   margin-bottom: 10px;
 }
 
@@ -637,7 +625,95 @@ body {
   width: 100%;
 }
 
+/* ──────────────────────────────── Quality picker ───────────────────────── */
+
+/* Radio buttons drawn as one row of pills; :has(input:checked) draws the
+   selected one, no JS needed for that part. */
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.segmented label {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 7px 4px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.segmented label:hover {
+  color: var(--color-text);
+}
+
+.segmented label:has(input:checked) {
+  background: rgba(149, 135, 255, 0.2);
+  box-shadow: 0 0 0 1px var(--color-accent) inset;
+  color: var(--color-text);
+}
+
+.segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.quality-picker {
+  margin: 16px 0;
+}
+
+.quality-picker .field {
+  margin-bottom: 12px;
+}
+
+.quality-note {
+  margin: 0;
+}
+
+/* ──────────────────────────────── Viewer limit ─────────────────────────── */
+
+.viewer-limit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.viewer-limit-row[hidden] {
+  display: none;
+}
+
+.number-input {
+  flex: none;
+  width: 64px;
+  padding: 6px 8px;
+  text-align: center;
+  font-weight: 700;
+}
+
 /* ──────────────────────────────── Live broadcast ───────────────────────── */
+
+.live-card:not(.is-live) .only-live,
+.live-card.is-live .only-idle {
+  display: none;
+}
 
 .live-head {
   display: flex;
@@ -797,6 +873,22 @@ body {
   margin-top: 16px;
 }
 
+.firewall-note {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(243, 201, 105, 0.45);
+  background: rgba(243, 201, 105, 0.08);
+}
+
+.firewall-note[hidden] {
+  display: none;
+}
+
+.firewall-note .card-hint {
+  margin: 0 0 10px;
+}
+
 /* ─────────────────────────────────── Watch ─────────────────────────────── */
 
 .watch-layout {
@@ -806,12 +898,13 @@ body {
   align-items: start;
 }
 
-.watch-layout.is-watching {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.watch-layout.is-watching .connect-card {
-  display: none;
+/* Left column: the code, "Assistindo a:" and "Espectadores:". It stays
+   next to the player while watching. */
+.watch-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 .code-form {
@@ -886,9 +979,15 @@ body {
 .watch-layout.is-watching {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
+}
+
+.watch-layout.is-watching .watch-side {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .watch-layout.is-watching .watch-stage {
@@ -918,6 +1017,270 @@ body {
 /* The app window is at least 900px wide (tauri.conf.json), where two
    columns still fit — stacking there pushed "Iniciar transmissão" and the
    player below the fold. One column only on really narrow screens. */
+/* ──────────────────────────── Fotos de perfil ──────────────────────────── */
+
+/* A round picture: the photo, or the initials on a color that comes from
+   the name (--avatar-hue, set by avatar.js). */
+.avatar {
+  --avatar-size: 32px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--avatar-hue, 248) 72% 66%),
+    hsl(calc(var(--avatar-hue, 248) + 40) 62% 48%)
+  );
+  color: #fff;
+  font-size: calc(var(--avatar-size) * 0.4);
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.avatar.has-photo {
+  background: var(--color-surface-2);
+}
+
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.profile-button {
+  position: relative;
+  flex: none;
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.profile-button .avatar {
+  box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 3px var(--color-border);
+  transition: box-shadow 0.15s ease;
+}
+
+.profile-button:hover .avatar,
+.profile-button:focus-visible .avatar {
+  box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
+}
+
+.profile-button:focus-visible {
+  outline: none;
+}
+
+.profile-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid var(--color-bg);
+  background: var(--color-accent-gradient);
+  color: #fff;
+}
+
+/* "Foto de perfil" dialog. */
+.profile-dialog {
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 14px/1.5 var(--font-sans);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: auto;
+}
+
+.profile-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.profile-dialog::backdrop {
+  background: rgba(8, 6, 18, 0.72);
+}
+
+.profile-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.profile-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px 0;
+}
+
+/* 280×280 area with a 240 px circle in the middle (profile.js uses the
+   same numbers): only what's inside the circle is kept. */
+.crop-stage {
+  position: relative;
+  flex: none;
+  width: 280px;
+  height: 280px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #0b0918;
+  touch-action: none;
+  outline: none;
+}
+
+.crop-stage.is-cropping {
+  cursor: grab;
+}
+
+.crop-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.crop-stage:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.crop-image {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+.crop-current {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+}
+
+.crop-ring {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 400px rgba(11, 9, 24, 0.7);
+}
+
+.crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 280px;
+  color: var(--color-text-muted);
+}
+
+.profile-hint {
+  margin: 0;
+  max-width: 320px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+#profile-status:empty {
+  display: none;
+}
+
+.profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 20px 20px;
+}
+
+/* "Assistindo a:" and "Espectadores:" (photo, then the name). */
+.people-card .card-title {
+  margin-bottom: 12px;
+}
+
+.people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.person-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.person-suffix {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+/* ───────────────────────── Aviso de atualização ───────────────────────── */
+
+.update-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 24px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  color: var(--color-text);
+}
+
+.update-bar[hidden] {
+  display: none;
+}
+
+.update-bar svg {
+  color: #22d3ee;
+  flex: none;
+}
+
+.update-text {
+  font-weight: 600;
+  min-width: 0;
+}
+
+.update-text small {
+  display: block;
+  font-weight: 400;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
 /* ─────────────────────── Ajuda / mini tutorial ─────────────────────── */
 
 .header-actions {
@@ -1125,8 +1488,17 @@ body {
   }
 
   .broadcast-layout,
-  .watch-layout {
+  .watch-layout,
+  .watch-layout.is-watching {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .watch-layout.is-watching {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .watch-layout.is-watching .watch-side {
+    max-height: 32vh;
   }
 
   .stat-grid {

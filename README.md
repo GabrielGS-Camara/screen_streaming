@@ -1,8 +1,10 @@
-# Screen Streaming
+# Screen Sharing
+
+> Até a versão 1.0.3 o app se chamava **Screen Streaming**.
 
 Aplicativo Windows para transmitir a tela (ou uma janela específica) para
-outras pessoas pela internet — feito para jogos, animes e filmes: 1080p a 60
-fps, com o vídeo indo direto de um PC para o outro. Para conectar, basta um
+outras pessoas pela internet — feito para jogos, animes e filmes: até 1080p a
+120 fps, com o vídeo indo direto de um PC para o outro. Para conectar, basta um
 código de 8 caracteres (letras e números).
 
 > O que mudou na reformulação (novo / alterado / removido): veja
@@ -10,17 +12,27 @@ código de 8 caracteres (letras e números).
 
 ## Funcionalidades
 
-- Capturar a **tela inteira** ou **uma janela específica**.
-- Qualidade fixa e alta: **1080p a 60 fps**, taxa automática (até ~19 Mbit/s)
-  que se adapta sozinha à internet de cada espectador.
-- **Som do computador** opcional (Opus estéreo).
-- **Vários espectadores** com o mesmo código, com limite configurável e lista
-  de quem está assistindo (com a qualidade da conexão de cada um).
+- Capturar a **tela inteira** ou **uma janela** (a lista mostra só as janelas
+  abertas na barra de tarefas e se atualiza sozinha). Se a janela for
+  minimizada, quem assiste vê **"Transmissão pausada"** até ela ser aberta.
+- **Qualidade à escolha:** 360p, 480p, 720p ou 1080p e 15, 30, 60 ou 120 fps
+  (padrão 1080p a 60 fps). A taxa é automática (1080p60: até ~19 Mbit/s) e se
+  adapta sozinha à internet de cada espectador.
+- **Som** opcional (Opus estéreo): com "Tela inteira", tudo que toca no
+  computador; com "Uma janela", **só o som daquela janela** (precisa do
+  Windows 10 versão 2004 ou mais novo).
+- **Vários espectadores** com o mesmo código, com limite opcional (1 a 99) e
+  lista de quem está assistindo (com a qualidade da conexão de cada um).
+- **Foto de perfil** com enquadramento circular, mostrada para quem
+  transmite e, na aba Assistir, em "Assistindo a:" e "Espectadores:". Fica
+  na pasta `perfil` da instalação do app.
 - **Conexão só com o código**, de qualquer rede — sem IP, porta, servidor ou
   configuração de roteador.
-- **Aplicar alterações** (fonte/som) sem derrubar quem está assistindo.
+- **Aplicar alterações** (fonte, qualidade, som) sem derrubar quem está assistindo.
 - Player com **tela cheia**, volume, modo "Fluidez"/"Baixo atraso",
   estatísticas e reconexão automática.
+- **Atualiza sozinho**: quando sai uma versão nova, o app mostra "Nova versão
+  disponível" e se atualiza com um clique.
 
 ## Instalação
 
@@ -37,7 +49,10 @@ código-fonte):
 
 Passo a passo:
 
-1. Baixe o instalador (`screen_streaming_<versão>_x64-setup.exe`) e rode-o.
+1. Baixe o instalador da versão mais recente pelo link fixo
+   <https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe>
+   e rode-o. Quem tinha o antigo "Screen Streaming" não precisa desinstalar:
+   o instalador remove a versão antiga sozinho e mantém as configurações.
 2. O Windows SmartScreen pode avisar "O Windows protegeu o computador" por o
    instalador não ser assinado digitalmente — clique em "Mais informações" e
    depois "Executar assim mesmo".
@@ -62,14 +77,18 @@ Passo a passo:
 ### Transmitir sua tela
 
 1. Abra o app na aba **Transmitir**.
-2. Escolha "Tela inteira" ou "Uma janela" (busque pelo nome na lista).
-3. Deixe "Transmitir o som do computador" ligado se quiser enviar o som.
-4. Se quiser, limite o **número máximo de espectadores**.
-5. Clique em **Iniciar transmissão** e passe o **código de 8 caracteres** que
+2. Escolha "Tela inteira" ou "Uma janela" (clique na janela, na lista).
+3. Deixe "Transmitir o som" ligado se quiser enviar o som. Com "Uma janela",
+   vai só o som dela (Discord, música etc. ficam de fora).
+4. Em **Transmissão**, escolha a resolução e os quadros por segundo, se
+   quiser mudar do padrão (1080p, 60 fps).
+5. Se quiser, marque **Limitar espectadores** e escolha o máximo (1 a 99).
+6. Clique em **Iniciar transmissão** e passe o **código de 8 caracteres** que
    aparece para quem vai assistir (botão "Copiar código").
-6. A captura começa quando a primeira pessoa conecta. Pode trocar a fonte ou o
-   som e clicar em **Aplicar alterações** sem que ninguém precise reconectar.
-7. **Parar transmissão** encerra para todo mundo.
+7. A captura começa quando a primeira pessoa conecta. Pode trocar a fonte, a
+   qualidade ou o som e clicar em **Aplicar alterações** sem que ninguém
+   precise reconectar.
+8. **Parar transmissão** encerra para todo mundo.
 
 ### Assistir a uma transmissão
 
@@ -146,6 +165,31 @@ tela/GPU/rede de verdade (entre eles, o pareamento pelos servidores públicos
 e uma transmissão de ponta a ponta — `SS_E2E_SECS` define a duração,
 `SS_E2E_AUDIO=1` liga o som).
 
-Build do instalador (Windows, NSIS): `npm run build` (equivalente a
-`npm run tauri build`) — gera o instalador em
-`src-tauri/target/release/bundle/nsis/`.
+Build do instalador (Windows, NSIS): `npm run build` — gera o instalador
+assinado em `src-tauri/target/release/bundle/nsis/`. Precisa da chave de
+assinatura (ver abaixo).
+
+## Lançar uma versão (atualização automática)
+
+Os apps instalados consultam
+`releases/latest/download/latest.json` deste repositório e se atualizam a
+partir dele (plugin updater do Tauri; configuração em
+`plugins.updater` no `tauri.conf.json`).
+
+1. Mude a versão em `package.json`, `package-lock.json`,
+   `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml`; faça o commit e o
+   push na `main`.
+2. Rode `npm run release -- "O que mudou nesta versão"`. O script
+   (`scripts/release.mjs`) gera o instalador assinado e cria o Release
+   `v<versão>` no GitHub com `Screen-Sharing-Setup.exe` e `latest.json`.
+   Precisa do `gh` com login feito.
+
+**Chave de assinatura:** fica fora do repositório, em
+`%USERPROFILE%\.tauri\screen-sharing.key` (ou no caminho de
+`TAURI_SIGNING_PRIVATE_KEY_PATH`). Os apps só instalam atualizações
+assinadas com ela. **Guarde uma cópia de segurança**: se ela se perder, quem
+já tem o app precisa baixar e instalar a próxima versão manualmente.
+
+O `identifier` (`com.gabrielcamara.screenstreaming`) continua o do nome
+antigo de propósito: é ele que mantém as configurações dos usuários e o
+vínculo das atualizações. Não mude.

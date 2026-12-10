@@ -6,7 +6,7 @@
     <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="player.css" />
-    <title>Screen Streaming</title>
+    <title>Screen Sharing</title>
     <script type="module" src="/main.js" defer></script>
   </head>
 
@@ -15,7 +15,7 @@
       <header class="app-header">
         <div class="brand">
           <img class="brand-mark" src="assets/logo.svg" alt="" width="28" height="28" />
-          <span class="brand-name">Screen Streaming</span>
+          <span class="brand-name">Screen Sharing</span>
         </div>
         <nav class="tabs" role="tablist" aria-label="Modo">
           <button class="tab is-active" role="tab" aria-selected="true" data-tab="broadcast">
@@ -33,9 +33,17 @@
           </button>
         </nav>
         <div class="header-actions">
-          <label class="name-field" title="Aparece para quem transmite e para quem assiste">
-            <span>Seu nome</span>
-            <input type="text" id="user-name" class="text-input" maxlength="40" placeholder="Seu nome" />
+          <button type="button" class="profile-button" id="profile-button" title="Foto de perfil" aria-label="Foto de perfil">
+            <span class="avatar" id="profile-avatar" style="--avatar-size: 34px"></span>
+            <span class="profile-badge" aria-hidden="true">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+            </span>
+          </button>
+          <label class="name-field" title="Seu nome: aparece para quem transmite e para quem assiste">
+            <input type="text" id="user-name" class="text-input" maxlength="40" placeholder="Seu nome" aria-label="Seu nome" />
           </label>
           <button type="button" class="btn btn-ghost help-button" id="open-help" title="Como usar o app">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -48,141 +56,156 @@
         </div>
       </header>
 
+      <!-- Shown when GitHub has a newer version (src/js/update.js). -->
+      <div class="update-bar" id="update-bar" role="status" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v12" />
+          <path d="m7 10 5 5 5-5" />
+          <path d="M5 21h14" />
+        </svg>
+        <span class="update-text" id="update-text">Nova versão disponível.</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-primary" id="update-now">Atualizar agora</button>
+        <button type="button" class="btn btn-ghost" id="update-later">Depois</button>
+      </div>
+
       <main class="app-main">
         <!-- ───────────────────────── Transmitir ───────────────────────── -->
         <section class="panel is-active" id="panel-broadcast" role="tabpanel">
           <div class="broadcast-layout">
-            <div class="column">
-              <div class="card">
-                <h2 class="card-title">O que transmitir</h2>
-                <div class="source-picker" role="radiogroup" aria-label="Fonte da transmissão">
-                  <label class="source-card">
-                    <input type="radio" name="source-type" value="monitor" checked />
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" />
-                      <line x1="8" y1="21" x2="16" y2="21" />
-                      <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
-                    <span>Tela inteira</span>
-                  </label>
-                  <label class="source-card">
-                    <input type="radio" name="source-type" value="window" />
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="3" y="4" width="18" height="16" rx="2" />
-                      <line x1="3" y1="9" x2="21" y2="9" />
-                    </svg>
-                    <span>Uma janela (jogo, player…)</span>
-                  </label>
-                </div>
-
-                <div class="field" id="monitor-picker" hidden>
-                  <label class="label" for="monitor-select">Monitor</label>
-                  <select id="monitor-select" class="select"></select>
-                </div>
-
-                <div class="field" id="window-picker" hidden>
-                  <div class="field-row">
-                    <input type="text" id="window-filter" class="text-input" placeholder="Buscar janela ou programa…" />
-                    <button type="button" class="btn btn-ghost" id="refresh-sources" title="Atualizar lista">↻</button>
-                  </div>
-                  <div class="window-list" id="window-list" role="radiogroup" aria-label="Janela a compartilhar">
-                    <p class="card-hint">Carregando janelas…</p>
-                  </div>
-                  <p class="label-hint">Dica: jogos em tela cheia exclusiva podem aparecer pretos — use modo "janela sem bordas" no jogo, ou transmita a tela inteira.</p>
-                </div>
+            <div class="card">
+              <h2 class="card-title">O que transmitir</h2>
+              <div class="source-picker" role="radiogroup" aria-label="Fonte da transmissão">
+                <label class="source-card">
+                  <input type="radio" name="source-type" value="monitor" checked />
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="3" width="20" height="14" rx="2" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                    <line x1="12" y1="17" x2="12" y2="21" />
+                  </svg>
+                  <span>Tela inteira</span>
+                </label>
+                <label class="source-card">
+                  <input type="radio" name="source-type" value="window" />
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <line x1="3" y1="9" x2="21" y2="9" />
+                  </svg>
+                  <span>Uma janela</span>
+                </label>
               </div>
 
-              <div class="card">
-                <h2 class="card-title">Qualidade</h2>
-                <div class="quality-summary">
-                  <span class="quality-badge">1080p</span>
-                  <span class="quality-badge">60 fps</span>
-                  <span class="quality-badge">Até ~19 Mbit/s</span>
-                </div>
-                <p class="card-hint">
-                  Sempre na melhor qualidade: Full HD a 60 quadros por segundo, com a taxa ajustada
-                  sozinha para a internet de cada espectador. Telas maiores que 1080p são reduzidas;
-                  menores nunca são esticadas.
-                </p>
+              <div class="field" id="monitor-picker" hidden>
+                <label class="label" for="monitor-select">Monitor</label>
+                <select id="monitor-select" class="select"></select>
+              </div>
 
-                <div class="field field-inline audio-row">
-                  <label class="label" for="audio-toggle">
-                    Transmitir o som do computador
-                    <span class="label-hint">Tudo que toca nos alto-falantes (jogo, filme, música).</span>
-                  </label>
-                  <label class="switch">
-                    <input type="checkbox" id="audio-toggle" checked />
-                    <span class="switch-track"><span class="switch-thumb"></span></span>
-                  </label>
+              <div class="field" id="window-picker" hidden>
+                <div class="window-list" id="window-list" role="radiogroup" aria-label="Janela a transmitir">
+                  <p class="card-hint">Carregando janelas…</p>
                 </div>
-                <div class="field" id="audio-device-row">
-                  <select id="audio-device-select" class="select" aria-label="Dispositivo de áudio">
-                    <option value="">Saída de som padrão do Windows</option>
-                  </select>
-                </div>
+                <p class="label-hint">Jogos em tela cheia exclusiva podem aparecer pretos: use o modo "janela sem bordas" no jogo, ou transmita a tela inteira.</p>
+              </div>
+
+              <div class="field field-inline audio-row">
+                <label class="label" for="audio-toggle">
+                  Transmitir o som
+                  <span class="label-hint" id="audio-hint">Tudo que toca nos alto-falantes (jogo, filme, música).</span>
+                </label>
+                <label class="switch">
+                  <input type="checkbox" id="audio-toggle" checked />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </label>
+              </div>
+              <div class="field" id="audio-device-row">
+                <select id="audio-device-select" class="select" aria-label="Saída de som a transmitir">
+                  <option value="">Saída de som padrão do Windows</option>
+                </select>
               </div>
             </div>
 
-            <div class="column">
-              <div class="card live-card" id="live-card">
-                <div class="live-head">
-                  <h2 class="card-title">Transmissão</h2>
-                  <span class="status" id="broadcast-status"></span>
-                </div>
-
-                <div id="broadcast-idle">
-                  <p class="card-hint">
-                    Ao iniciar, você recebe um código de 8 caracteres (letras e números). Quem vai assistir digita esse código
-                    em "Assistir" — cada um na sua casa, sem configurar nada.
-                  </p>
-                  <div class="field">
-                    <div class="field-inline">
-                      <label class="label" for="max-viewers-slider">Máximo de espectadores</label>
-                      <span class="slider-value" id="max-viewers-value">Ilimitado</span>
-                    </div>
-                    <input type="range" id="max-viewers-slider" class="slider" min="0" max="4" step="1" value="4" />
-                  </div>
-                  <button type="button" class="btn btn-primary btn-lg btn-block" id="start-broadcast">Iniciar transmissão</button>
-                </div>
-
-                <div id="broadcast-live" hidden>
-                  <div class="share-box">
-                    <span class="label">Passe este código para quem vai assistir</span>
-                    <div class="share-code" id="share-code">— — —</div>
-                    <button type="button" class="btn btn-primary" id="copy-share-code">Copiar código</button>
-                  </div>
-
-                  <div class="net-status" id="net-status"></div>
-
-                  <div class="stat-grid" id="stat-grid">
-                    <div class="stat"><dt>Resolução</dt><dd id="stat-resolution">—</dd></div>
-                    <div class="stat"><dt>FPS</dt><dd id="stat-fps">—</dd></div>
-                    <div class="stat"><dt>Taxa</dt><dd id="stat-bitrate">—</dd></div>
-                    <div class="stat"><dt>Codificador</dt><dd id="stat-encoder">—</dd></div>
-                  </div>
-
-                  <div class="viewers">
-                    <span class="label" id="viewers-title">Ninguém assistindo ainda</span>
-                    <ul class="viewer-list" id="viewer-list"></ul>
-                  </div>
-
-                  <div class="field-row live-actions">
-                    <button type="button" class="btn btn-ghost" id="apply-broadcast-settings" disabled>Aplicar alterações</button>
-                    <span class="spacer"></span>
-                    <button type="button" class="btn btn-danger" id="stop-broadcast">Parar transmissão</button>
-                  </div>
-                </div>
+            <div class="card live-card" id="live-card">
+              <div class="live-head">
+                <h2 class="card-title">Transmissão</h2>
+                <span class="status" id="broadcast-status"></span>
               </div>
 
-              <div class="card card-muted" id="firewall-card" hidden>
-                <h2 class="card-title">Firewall do Windows</h2>
-                <p class="card-hint">
-                  O Windows pode estar bloqueando a conexão direta de quem assiste.
-                  Liberar exige permissão de administrador uma única vez.
-                </p>
-                <div class="field-row">
-                  <button type="button" class="btn btn-ghost" id="fix-firewall">Liberar no firewall</button>
-                  <span class="status" id="firewall-status"></span>
+              <p class="card-hint only-idle">
+                Ao iniciar, você recebe um código de 8 caracteres (letras e números). Quem vai assistir digita esse código
+                em "Assistir" — cada um na sua casa, sem configurar nada.
+              </p>
+
+              <div class="share-box only-live">
+                <span class="label">Passe este código para quem vai assistir</span>
+                <div class="share-code" id="share-code">— — —</div>
+                <button type="button" class="btn btn-primary" id="copy-share-code">Copiar código</button>
+              </div>
+              <div class="net-status only-live" id="net-status"></div>
+
+              <div class="quality-picker">
+                <div class="field">
+                  <span class="label" id="resolution-label">Resolução</span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="resolution-label">
+                    <label><input type="radio" name="resolution" value="360" /><span>360p</span></label>
+                    <label><input type="radio" name="resolution" value="480" /><span>480p</span></label>
+                    <label><input type="radio" name="resolution" value="720" /><span>720p</span></label>
+                    <label><input type="radio" name="resolution" value="1080" checked /><span>1080p</span></label>
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="label" id="fps-label">Quadros por segundo</span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="fps-label">
+                    <label><input type="radio" name="fps" value="15" /><span>15 fps</span></label>
+                    <label><input type="radio" name="fps" value="30" /><span>30 fps</span></label>
+                    <label><input type="radio" name="fps" value="60" checked /><span>60 fps</span></label>
+                    <label><input type="radio" name="fps" value="120" /><span>120 fps</span></label>
+                  </div>
+                </div>
+                <p class="label-hint quality-note" id="quality-note"></p>
+              </div>
+
+              <div class="only-idle">
+                <div class="field viewer-limit">
+                  <label class="choice" for="limit-viewers">
+                    <input type="checkbox" id="limit-viewers" />
+                    <span>Limitar espectadores</span>
+                  </label>
+                  <div class="viewer-limit-row" id="viewer-limit-row" hidden>
+                    <input type="range" id="max-viewers-slider" class="slider" min="1" max="99" step="1" value="5" aria-label="Máximo de espectadores" />
+                    <input type="number" id="max-viewers-input" class="text-input number-input" min="1" max="99" step="1" value="5" inputmode="numeric" aria-label="Máximo de espectadores (número)" />
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-lg btn-block" id="start-broadcast">Iniciar transmissão</button>
+              </div>
+
+              <div class="only-live">
+                <div class="stat-grid" id="stat-grid">
+                  <div class="stat"><dt>Resolução</dt><dd id="stat-resolution">—</dd></div>
+                  <div class="stat"><dt>FPS</dt><dd id="stat-fps">—</dd></div>
+                  <div class="stat"><dt>Taxa</dt><dd id="stat-bitrate">—</dd></div>
+                  <div class="stat"><dt>Codificador</dt><dd id="stat-encoder">—</dd></div>
+                </div>
+
+                <div class="viewers">
+                  <span class="label" id="viewers-title">Ninguém assistindo ainda</span>
+                  <ul class="viewer-list" id="viewer-list"></ul>
+                </div>
+
+                <div class="firewall-note" id="firewall-card" hidden>
+                  <p class="card-hint">
+                    <b>Firewall do Windows:</b> ele pode estar bloqueando a conexão direta de quem assiste.
+                    Liberar pede permissão de administrador uma única vez.
+                  </p>
+                  <div class="field-row">
+                    <button type="button" class="btn btn-ghost" id="fix-firewall">Liberar no firewall</button>
+                    <span class="status" id="firewall-status"></span>
+                  </div>
+                </div>
+
+                <div class="field-row live-actions">
+                  <button type="button" class="btn btn-ghost" id="apply-broadcast-settings" disabled>Aplicar alterações</button>
+                  <span class="spacer"></span>
+                  <button type="button" class="btn btn-danger" id="stop-broadcast">Parar transmissão</button>
                 </div>
               </div>
             </div>
@@ -192,14 +215,26 @@
         <!-- ─────────────────────────── Assistir ─────────────────────────── -->
         <section class="panel" id="panel-watch" role="tabpanel">
           <div class="watch-layout" id="watch-layout">
-            <div class="card connect-card" id="connect-card">
-              <h2 class="card-title">Assistir uma transmissão</h2>
-              <p class="card-hint">Digite o código de 8 caracteres que quem está transmitindo te passou. Funciona de qualquer lugar — cada um na sua casa, na sua internet.</p>
-              <form class="code-form" id="invite-form">
-                <input type="text" id="invite-input" class="code-input" maxlength="200" placeholder="XXXX XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código da transmissão" />
-                <button type="submit" class="btn btn-primary btn-lg">Assistir</button>
-              </form>
-              <p class="status" id="watch-status"></p>
+            <div class="watch-side">
+              <div class="card connect-card" id="connect-card">
+                <h2 class="card-title">Assistir uma transmissão</h2>
+                <p class="card-hint">Digite o código de 8 caracteres que quem está transmitindo te passou. Funciona de qualquer lugar — cada um na sua casa, na sua internet.</p>
+                <form class="code-form" id="invite-form">
+                  <input type="text" id="invite-input" class="code-input" maxlength="200" placeholder="XXXX XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código da transmissão" />
+                  <button type="submit" class="btn btn-primary btn-lg">Assistir</button>
+                </form>
+                <p class="status" id="watch-status"></p>
+              </div>
+
+              <div class="card people-card" id="watching-card" hidden>
+                <h2 class="card-title">Assistindo a:</h2>
+                <div class="people-list" id="watching-person"></div>
+              </div>
+
+              <div class="card people-card" id="viewers-card" hidden>
+                <h2 class="card-title">Espectadores:</h2>
+                <ul class="people-list" id="watch-viewers"></ul>
+              </div>
             </div>
 
             <div class="watch-stage">
@@ -217,11 +252,46 @@
       </main>
     </div>
 
+    <!-- Profile photo: choose and frame (src/js/profile.js). The circle in
+         the crop area is exactly what other people see. -->
+    <dialog class="profile-dialog" id="profile-dialog" aria-labelledby="profile-title">
+      <div class="tutorial-head">
+        <h2 class="profile-title" id="profile-title">Foto de perfil</h2>
+        <button type="button" class="tutorial-close" id="profile-close" aria-label="Fechar">✕</button>
+      </div>
+      <div class="profile-body">
+        <div class="crop-stage" id="crop-stage" tabindex="0" aria-label="Enquadramento da foto">
+          <img class="crop-image" id="crop-image" alt="" draggable="false" hidden />
+          <span class="avatar crop-current" id="crop-current" style="--avatar-size: 240px"></span>
+          <div class="crop-ring" aria-hidden="true"></div>
+        </div>
+        <div class="crop-zoom" id="crop-zoom" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.6" y2="16.6" /><line x1="8" y1="11" x2="14" y2="11" /></svg>
+          <input type="range" id="crop-zoom-slider" class="slider" min="1" max="4" step="0.01" value="1" aria-label="Aproximar" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.6" y2="16.6" /><line x1="8" y1="11" x2="14" y2="11" /><line x1="11" y1="8" x2="11" y2="14" /></svg>
+        </div>
+        <p class="profile-hint" id="profile-hint"></p>
+        <p class="status" id="profile-status"></p>
+      </div>
+      <div class="profile-actions" id="profile-view-actions">
+        <button type="button" class="btn btn-ghost" id="profile-remove">Remover foto</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-primary" id="profile-choose">Escolher imagem</button>
+      </div>
+      <div class="profile-actions" id="profile-crop-actions" hidden>
+        <button type="button" class="btn btn-ghost" id="profile-other">Outra imagem</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="profile-cancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="profile-save">Salvar foto</button>
+      </div>
+      <input type="file" id="profile-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden />
+    </dialog>
+
     <!-- Mini tutorial: opens by itself on the first run after installing,
          and again from the "Ajuda" button (src/js/tutorial.js). -->
     <dialog class="tutorial" id="tutorial" aria-labelledby="tutorial-title">
       <div class="tutorial-head">
-        <span class="tutorial-kicker" id="tutorial-title">Como usar o Screen Streaming</span>
+        <span class="tutorial-kicker" id="tutorial-title">Como usar o Screen Sharing</span>
         <button type="button" class="tutorial-close" id="tutorial-close" aria-label="Fechar as dicas">✕</button>
       </div>
 
@@ -229,7 +299,7 @@
         <h2>Bem-vindo!</h2>
         <p>Com este app você <b>mostra a tela do seu computador</b> para um amigo pela internet, ou <b>assiste à tela dele</b>.</p>
         <p>Não precisa configurar nada. Para se conectar, basta <b>um código</b>.</p>
-        <p class="tutorial-tip">Dica: escreva seu nome no topo da janela, em <span class="chip">Seu nome</span>. Assim o amigo sabe quem é.</p>
+        <p class="tutorial-tip">Dica: escreva seu nome no campo do topo da janela. Assim o amigo sabe quem é.</p>
       </div>
 
       <div class="tutorial-step" hidden>
@@ -237,6 +307,7 @@
         <ol>
           <li>Clique na aba <span class="chip">Transmitir</span>.</li>
           <li>Escolha <span class="chip">Tela inteira</span> ou <span class="chip">Uma janela</span> (um jogo, um filme…).</li>
+          <li>Em <span class="chip">Transmissão</span>, escolha a qualidade (resolução e quadros por segundo) que o seu computador aguenta melhor. Se a imagem travar, escolha uma menor.</li>
           <li>Clique em <span class="chip chip-main">Iniciar transmissão</span>.</li>
           <li>Vai aparecer um código, como <span class="code-sample">K7PM 3QXD</span>. Clique em <span class="chip">Copiar código</span> e mande para o amigo pelo WhatsApp, Discord etc.</li>
         </ol>

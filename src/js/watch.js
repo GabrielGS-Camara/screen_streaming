@@ -4,6 +4,8 @@
 import { createPlayerView, StreamPlayer, parseCode, formatCode } from "./player.js";
 import { getUserName } from "./name.js";
 import { isBroadcastingAudio } from "./broadcast.js";
+import { createPersonRow } from "./avatar.js";
+import { getProfilePhoto } from "./profile.js";
 
 const $ = (id) => document.getElementById(id);
 const IDLE_MESSAGE = "Digite o código ao lado para começar.";
@@ -15,8 +17,28 @@ function setStatus(text, kind = "") {
   el.className = "status" + (kind ? ` is-${kind}` : "");
 }
 
+/** "Assistindo a:" — who is broadcasting. */
+function renderHost(name, photo) {
+  const box = $("watching-person");
+  box.replaceChildren(createPersonRow(name || "Transmissão", photo, { size: 40, tag: "div" }));
+  $("watching-card").hidden = false;
+}
+
+/** "Espectadores:" — everyone watching, this computer included. */
+function renderViewers(viewers) {
+  const list = $("watch-viewers");
+  list.replaceChildren(
+    ...viewers.map((v) => createPersonRow(v.name, v.photo, { suffix: v.you ? "(você)" : "" })),
+  );
+  $("viewers-card").hidden = viewers.length === 0;
+}
+
 function setWatching(watching, title = "") {
   $("watch-layout").classList.toggle("is-watching", watching);
+  if (!watching) {
+    $("watching-card").hidden = true;
+    $("viewers-card").hidden = true;
+  }
   $("watch-fullscreen").disabled = true; // until there's video
   $("watch-bar").hidden = !watching;
   $("watch-title").textContent = title;
@@ -50,7 +72,7 @@ function onSubmit(event) {
   localStorage.setItem("ss-last-code", code);
   setStatus("");
   setWatching(true, `Código ${formatCode(code)}`);
-  player.start({ code, name: getUserName() });
+  player.start({ code, name: getUserName(), photo: getProfilePhoto() });
   if (isBroadcastingAudio()) {
     // Same PC broadcasting its sound: playing it here would be captured
     // again and loop (echo, distortion). Starts muted; M unmutes.
@@ -64,9 +86,11 @@ export function setupWatch() {
   const view = createPlayerView($("player"));
   view.message.textContent = IDLE_MESSAGE;
   player = new StreamPlayer(view, {
-    onPaired: (hostName) => {
+    onPaired: (hostName, hostPhoto) => {
       if (hostName) $("watch-title").textContent = `Assistindo ${hostName}`;
+      renderHost(hostName, hostPhoto);
     },
+    onViewers: renderViewers,
     onStatus: (state, text) => {
       $("watch-fullscreen").disabled = view.container.classList.contains("sp-empty");
       if (state === "playing") setStatus("");

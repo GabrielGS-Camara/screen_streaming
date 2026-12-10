@@ -46,6 +46,55 @@
   display: none;
 }
 
+/* "Transmissão pausada": the last picture stays, dimmed, under a card. */
+.sp-paused {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: #d9d4f5;
+  font-size: 14px;
+  background: rgba(10, 8, 24, 0.72);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+}
+
+.sp-paused[hidden] {
+  display: none;
+}
+
+.sp-paused strong {
+  color: #fff;
+  font-size: clamp(18px, 2.6vw, 26px);
+  font-weight: 700;
+}
+
+.sp-paused span:last-child {
+  max-width: 420px;
+  opacity: 0.85;
+}
+
+/* Pause symbol: two bars. */
+.sp-paused-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background:
+    linear-gradient(#fff, #fff) 16px 14px / 5px 18px no-repeat,
+    linear-gradient(#fff, #fff) 25px 14px / 5px 18px no-repeat,
+    linear-gradient(135deg, #9587ff, #5b7cf0);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.sp-is-paused .sp-message {
+  display: none;
+}
+
 .sp-unmute {
   position: absolute;
   top: 16px;

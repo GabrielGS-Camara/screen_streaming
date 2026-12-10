@@ -20,5 +20,9 @@ export async function setupName() {
     }
   }
   input().value = name || "";
-  input().addEventListener("change", () => localStorage.setItem(KEY, getUserName()));
+  document.dispatchEvent(new Event("name-changed"));
+  input().addEventListener("change", () => {
+    localStorage.setItem(KEY, getUserName());
+    document.dispatchEvent(new Event("name-changed"));
+  });
 }

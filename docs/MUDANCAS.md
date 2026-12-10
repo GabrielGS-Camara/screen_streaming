@@ -1,4 +1,102 @@
-# Reformulação do Screen Streaming — o que foi feito e como
+# Reformulação do Screen Sharing (antes Screen Streaming) — o que foi feito e como
+
+## Versão 2.1 — novo nome, atualização automática e foto de perfil
+
+- **Novo nome: Screen Sharing.** Aparece no instalador, no atalho da área de
+  trabalho e do menu Iniciar, na lista de programas do Windows, na janela, na
+  bandeja e nas notificações. O executável agora é `Screen Sharing.exe`.
+- **Quem tinha o Screen Streaming não precisa fazer nada:** o instalador da
+  2.1 desinstala a versão antiga sozinho, remove os atalhos com o nome
+  antigo e mantém as configurações (nome, som, último código…), porque o
+  identificador interno do app continua o mesmo.
+- **Atualização automática.** Ao abrir (e a cada 6 horas), o app consulta
+  as versões publicadas no GitHub. Se houver uma nova, aparece "Nova versão
+  disponível" com o botão "Atualizar agora": o app baixa a versão, confere a
+  assinatura digital, encerra a transmissão em andamento e se reinstala,
+  abrindo de novo sozinho. Atualizações só são aceitas se assinadas com a
+  chave do autor.
+- **Link fixo para baixar:**
+  <https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe>
+  sempre baixa a versão mais recente.
+- **Lançar uma versão** virou um comando: `npm run release -- "O que mudou"`
+  (`scripts/release.mjs`). Detalhes no README.
+- **Ícone do instalador:** o arquivo do instalador agora mostra o logo do app
+  no Explorador, em vez do ícone padrão do NSIS.
+
+### Foto de perfil
+
+- **Foto ao lado do nome**, no topo da janela (sem o texto "Seu nome" ao
+  lado do campo). Ao clicar nela, dá para escolher uma imagem e
+  **enquadrar**: arrastar para posicionar e aproximar pela barra ou pela
+  rodinha do mouse. O círculo mostrado é exatamente o que os outros vão ver.
+  Sem foto, aparecem as iniciais do nome numa cor própria.
+- **Qualidade:** a foto é salva em 256×256 pixels, em JPEG com qualidade de
+  92 %. Só baixa (até no mínimo 75 %, nunca menos) se a imagem for muito
+  detalhada, para a mensagem de pareamento continuar pequena.
+- **Onde fica:** na pasta `perfil` dentro da pasta onde o app foi instalado.
+  As atualizações mantêm a foto; desinstalar o app apaga. Se essa pasta não
+  puder ser gravada (instalação para todos os usuários), vai para a pasta de
+  dados do app.
+- **Quem transmite** vê a foto de cada espectador na lista "pessoas
+  assistindo".
+- **Quem assiste**, na aba "Assistir", vê embaixo do código o quadro
+  **"Assistindo a:"**, com a foto e o nome de quem transmite, e o quadro
+  **"Espectadores:"**, com a foto e o nome de todo mundo que está
+  assistindo (o próprio aparece com "(você)"). O código continua visível ao
+  lado do vídeo.
+- As fotos vão pelo mesmo canal criptografado do código, uma vez para cada
+  pessoa; se alguma se perder no caminho, o app pede de novo. Fotos
+  recebidas que não forem uma imagem JPEG pequena são ignoradas (aparecem
+  as iniciais).
+
+### Tutorial
+
+- O passo "Para mostrar a sua tela" agora explica que dá para escolher a
+  qualidade que o computador aguenta melhor (e escolher uma menor se a
+  imagem travar).
+
+### Aba "Transmitir" reorganizada
+
+- **Só dois quadros:** "O que transmitir" e "Transmissão". O quadro
+  "Qualidade" saiu; o som foi para "O que transmitir" e o aviso do firewall,
+  quando aparece, fica dentro de "Transmissão".
+- **"Uma janela"** (sem o "(jogo, player…)").
+- **Lista de janelas limpa:** mostra só o que tem botão na barra de tarefas
+  (o mesmo critério do Windows). Somem janelas sem tela, como
+  "Experiência de Entrada do Windows", cópias invisíveis de "Configurações",
+  o painel do Realtek e outros processos de fundo. Cada janela aparece só pelo
+  nome, sem resolução nem nome do arquivo .exe.
+- **Lista ao vivo:** sem campo de busca e sem botão de atualizar; janelas
+  abertas ou fechadas aparecem e somem sozinhas (a cada 2 segundos), e a
+  janela escolhida continua marcada. Uma janela minimizada também pode ser
+  escolhida (veja "Transmissão pausada" abaixo).
+- **"Transmissão pausada":** quando a janela transmitida é minimizada, quem
+  assiste vê a última imagem escurecida com o aviso "Transmissão pausada" e a
+  explicação de que a imagem volta sozinha quando a janela for aberta. Ao
+  abrir a janela de novo, o vídeo volta na hora. Quem transmite vê o status
+  "Pausada: a janela está minimizada". O app confere a janela a cada 0,3 s e
+  manda o aviso pelo mesmo canal criptografado do código, repetido a cada
+  poucos segundos para ninguém ficar preso na pausa. O som continua, se o
+  programa continuar tocando. Se a janela já estiver minimizada quando alguém
+  conecta, a captura espera ela ser aberta.
+- **Qualidade à escolha, sempre visível em "Transmissão"** (também durante a
+  transmissão, com "Aplicar alterações"): 360p, 480p, 720p ou 1080p e 15, 30,
+  60 ou 120 fps. O padrão continua 1080p a 60 fps. Embaixo aparece a taxa
+  máxima estimada e, se o monitor for mais lento que os fps escolhidos, um
+  aviso ("Seu monitor vai até 60 Hz…"). A escolha fica salva.
+- **Som só da janela escolhida:** com "Uma janela" e o som ligado, vai só o
+  som daquele programa (e dos processos filhos dele, como o processo de áudio
+  dos navegadores). Discord, música em outro app e sons de aviso ficam de
+  fora. Usa a captura por processo do Windows (Windows 10 versão 2004 ou mais
+  novo); se o Windows não permitir, a transmissão continua sem som e avisa,
+  em vez de mandar o som do computador inteiro. Com "Tela inteira" nada muda:
+  vai tudo que toca na saída de som escolhida.
+- **Limite de espectadores:** caixa "Limitar espectadores". Marcada, mostra
+  uma barra de 1 a 99 e uma caixa para digitar o número; desmarcada, não há
+  limite e a barra some.
+
+---
+
 
 Este documento descreve a reformulação completa do app: o que é **novo**, o que
 **mudou** em relação a como era e o que foi **removido**. No fim há uma seção

@@ -6,6 +6,7 @@ mod gpu;
 mod h264;
 mod net;
 mod pipeline;
+mod profile;
 mod quality;
 mod relay;
 mod rtc;
@@ -15,6 +16,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 use broadcast::{Broadcast, BroadcastEvent, BroadcastInfo};
 use quality::StreamSettings;
@@ -22,7 +24,7 @@ use quality::StreamSettings;
 /// Native notification — the window may be hidden in the tray while
 /// broadcasting, where in-app text wouldn't be seen. Best effort.
 fn notify(app: &tauri::AppHandle, body: &str) {
-    let _ = app.notification().builder().title("Screen Streaming").body(body).show();
+    let _ = app.notification().builder().title("Screen Sharing").body(body).show();
 }
 
 #[derive(Default)]
@@ -93,11 +95,34 @@ async fn start_broadcast(
     *state.internet.lock().unwrap() = None;
     let events_app = app.clone();
     let events = std::sync::Arc::new(move |event: BroadcastEvent| on_broadcast_event(&events_app, event));
-    let broadcast = Broadcast::start(settings, name, max_viewers, events).await.map_err(|e| e.to_string())?;
+    let photo = profile::load(&app_data_folder(&app));
+    let broadcast = Broadcast::start(settings, name, photo, max_viewers, events).await.map_err(|e| e.to_string())?;
     let info = broadcast.info.clone();
     *slot = Some(broadcast);
     set_tray_live(&app, true);
     Ok(info)
+}
+
+/// Fallback folder for the profile photo (see profile.rs).
+fn app_data_folder(app: &tauri::AppHandle) -> std::path::PathBuf {
+    app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("Screen Sharing"))
+}
+
+/// The saved profile photo (a JPEG `data:` URL), if any.
+#[tauri::command]
+fn load_profile_photo(app: tauri::AppHandle) -> Option<String> {
+    profile::load(&app_data_folder(&app))
+}
+
+/// Saves the photo the user cropped in "Foto de perfil".
+#[tauri::command]
+fn save_profile_photo(app: tauri::AppHandle, photo: String) -> Result<(), String> {
+    profile::save(&photo, &app_data_folder(&app))
+}
+
+#[tauri::command]
+fn remove_profile_photo(app: tauri::AppHandle) -> Result<(), String> {
+    profile::remove(&app_data_folder(&app))
 }
 
 fn on_broadcast_event(app: &tauri::AppHandle, event: BroadcastEvent) {
@@ -153,6 +178,61 @@ async fn stop_broadcast(app: tauri::AppHandle, state: tauri::State<'_, AppState>
     }
     set_tray_live(&app, false);
     Ok(())
+}
+
+/// A newer version published on GitHub Releases (`scripts/release.mjs`
+/// puts it there; `plugins.updater` in tauri.conf.json says where to look).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+/// Asks GitHub whether there is a newer version than this one.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() }))
+}
+
+/// Downloads the new version (reporting `update-progress` events), checks
+/// its signature against the public key in tauri.conf.json, ends a running
+/// broadcast cleanly and runs the installer. On Windows the installer closes
+/// this app and opens the new version by itself when it's done.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("nenhuma atualização disponível")?;
+
+    let progress = app.clone();
+    let mut downloaded: u64 = 0;
+    let bytes = update
+        .download(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = progress.emit("update-progress", serde_json::json!({ "downloaded": downloaded, "total": total }));
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // Only once the new version is safely on disk: stop the broadcast so
+    // viewers are told it ended and the router ports are closed.
+    let broadcast = state.broadcast.lock().await.take();
+    if let Some(broadcast) = broadcast {
+        broadcast.stop().await;
+    }
+    set_tray_live(&app, false);
+
+    update.install(bytes).map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 /// Puts the app window itself in (or out of) fullscreen. The player's
@@ -224,7 +304,7 @@ fn set_tray_live(app: &tauri::AppHandle, live: bool) {
     let Some(default_icon) = app.default_window_icon().cloned() else { return };
     let icon = if live { with_live_badge(&default_icon) } else { default_icon };
     let _ = tray.set_icon(Some(icon));
-    let _ = tray.set_tooltip(Some(if live { "Screen Streaming — transmitindo" } else { "Screen Streaming" }));
+    let _ = tray.set_tooltip(Some(if live { "Screen Sharing — transmitindo" } else { "Screen Sharing" }));
 }
 
 /// Lets the main window be closed without ending whatever's running — a
@@ -250,7 +330,7 @@ fn setup_tray_and_background_close<R: tauri::Runtime>(
     TrayIconBuilder::with_id(TRAY_ICON_ID)
         .icon(app.default_window_icon().cloned().expect("app icon configured in tauri.conf.json"))
         .menu(&menu)
-        .tooltip("Screen Streaming")
+        .tooltip("Screen Sharing")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
             "quit" => app.exit(0),
@@ -292,6 +372,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| setup_tray_and_background_close(app))
         .invoke_handler(tauri::generate_handler![
@@ -305,6 +386,11 @@ pub fn run() {
             set_window_fullscreen,
             firewall_status,
             fix_firewall,
+            check_update,
+            install_update,
+            load_profile_photo,
+            save_profile_photo,
+            remove_profile_photo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

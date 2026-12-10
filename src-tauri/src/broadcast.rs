@@ -43,6 +43,8 @@ use webrtc::peer_connection::{
     PeerConnection, RTCIceCandidateInit, RTCPeerConnectionState, RTCSdpType, RTCSessionDescription,
 };
 
+use crate::audio_capture::AudioTarget;
+use crate::capture::{self, CaptureSource};
 use crate::net;
 use crate::pipeline::{
     self, AudioPacketOut, AudioPipeline, MediaClock, PipelineStats, StatsSnapshot, VideoControl, VideoFrameOut,
@@ -58,6 +60,8 @@ type GuestId = u32;
 /// How long capture/encode keeps running after the last viewer leaves
 /// (someone reconnecting right away doesn't wait for an encoder restart).
 const IDLE_STOP_AFTER: Duration = Duration::from_secs(10);
+/// How often the shared window is checked for being minimized.
+const PAUSE_CHECK_EVERY: Duration = Duration::from_millis(300);
 /// How long a viewer has to complete the WebRTC handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A viewer whose connection stays "disconnected" this long is dropped.
@@ -89,19 +93,43 @@ enum RelayPayload {
         sdp: String,
     },
     IceCandidate(RTCIceCandidateInit),
+    /// Broadcaster → viewer: the shared window was minimized (`paused`) or
+    /// opened again. `seq` grows with every change, so a repeat that took a
+    /// slower broker can't undo a newer state.
+    State { paused: bool, seq: u64 },
+    /// Broadcaster → viewer: who is watching ("Espectadores:"); `you` is
+    /// the receiving viewer. Photos travel separately ([`Self::Photo`]), once
+    /// per viewer, so this list stays tiny and can be repeated.
+    Viewers { you: GuestId, viewers: Vec<ViewerEntry> },
+    /// Broadcaster → viewer: one viewer's profile photo.
+    Photo { id: GuestId, photo: String },
+    /// Viewer → broadcaster: a photo from the list never arrived.
+    NeedPhoto { id: GuestId },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ViewerEntry {
+    id: GuestId,
+    name: String,
+    #[serde(rename = "hasPhoto")]
+    has_photo: bool,
 }
 
 /// What the broadcaster's screen hears about.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BroadcastEvent {
-    ViewerJoined { id: GuestId, name: String },
+    /// `photo`: their profile photo (a JPEG `data:` URL), if they set one.
+    ViewerJoined { id: GuestId, name: String, photo: Option<String> },
     ViewerLeft { id: GuestId, name: String },
     InternetAccess(net::InternetAccess),
     Stats(BroadcastStats),
     /// Something the broadcaster should know but that doesn't end the
     /// broadcast (window closed, encoder trouble).
     Warning { message: String },
+    /// The shared window was minimized (viewers see "Transmissão pausada")
+    /// or opened again.
+    SourcePaused { paused: bool },
     Ended { reason: String },
 }
 
@@ -123,6 +151,19 @@ pub struct BroadcastStats {
     /// `None` while nobody is watching (capture/encode paused).
     pub pipeline: Option<StatsSnapshot>,
     pub viewers: Vec<ViewerStats>,
+}
+
+/// Where the sound comes from, or `None` without sound: a window's own
+/// sound when sharing one window (other programs stay out), else the whole
+/// computer's (the chosen playback device).
+fn audio_target(settings: &StreamSettings) -> Option<AudioTarget> {
+    if !settings.audio {
+        return None;
+    }
+    match &settings.source {
+        CaptureSource::Window { hwnd } => capture::window_audio_process(*hwnd).map(AudioTarget::Process),
+        CaptureSource::Monitor { .. } => Some(AudioTarget::Device(settings.audio_device_id.clone())),
+    }
 }
 
 pub type EventSink = Arc<dyn Fn(BroadcastEvent) + Send + Sync>;
@@ -152,10 +193,11 @@ impl Broadcast {
     pub async fn start(
         settings: StreamSettings,
         name: String,
+        photo: Option<String>,
         max_viewers: Option<u32>,
         events: EventSink,
     ) -> Result<Self, BoxError> {
-        let (code, signaling_tx, signaling_rx) = relay::host(max_viewers, display_name(&name)).await?;
+        let (code, signaling_tx, signaling_rx) = relay::host(max_viewers, display_name(&name), photo).await?;
         let info = BroadcastInfo { code };
 
         let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -227,6 +269,7 @@ struct ViewerShared {
 
 struct Viewer {
     name: String,
+    photo: Option<String>,
     inbox: mpsc::UnboundedSender<serde_json::Value>,
     shared: Arc<ViewerShared>,
     media_slot: Option<u16>,
@@ -256,6 +299,14 @@ struct Controller {
     idle_since: Option<Instant>,
     warned_source_closed: bool,
     warned_error: Option<String>,
+    /// The shared window is minimized right now.
+    paused: bool,
+    /// Bumped on every pause/resume (see `RelayPayload::State`).
+    state_seq: u64,
+    state_changed_at: Instant,
+    ticks: u64,
+    /// When each (requester, photo owner) photo was last re-sent on request.
+    photo_resends: HashMap<(GuestId, GuestId), Instant>,
 }
 
 impl Controller {
@@ -283,6 +334,11 @@ impl Controller {
             idle_since: None,
             warned_source_closed: false,
             warned_error: None,
+            paused: false,
+            state_seq: 0,
+            state_changed_at: Instant::now(),
+            ticks: 0,
+            photo_resends: HashMap::new(),
         }
     }
 
@@ -309,6 +365,10 @@ impl Controller {
 
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut last_tick = Instant::now();
+        // Minimizing the shared window should pause the viewers' picture
+        // right away, not up to a second later.
+        let mut pause_check = tokio::time::interval(PAUSE_CHECK_EVERY);
+        pause_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut stop_ack = None;
         let end_reason;
 
@@ -327,7 +387,12 @@ impl Controller {
                     }
                 },
                 event = signaling_rx.recv() => match event {
-                    Some(SignalingEvent::Paired { guest_id: id, name }) => self.add_viewer(id, name).await,
+                    Some(SignalingEvent::Paired { guest_id: id, name, photo }) => self.add_viewer(id, name, photo).await,
+                    Some(SignalingEvent::Relay { guest_id: id, payload }) if payload["kind"] == "need_photo" => {
+                        if let Ok(RelayPayload::NeedPhoto { id: owner }) = serde_json::from_value(payload) {
+                            self.resend_photo(id, owner);
+                        }
+                    }
                     Some(SignalingEvent::Relay { guest_id: id, payload }) => {
                         if let Some(viewer) = self.viewers.get(&id) {
                             let _ = viewer.inbox.send(payload);
@@ -345,6 +410,7 @@ impl Controller {
                     last_tick = Instant::now();
                     self.on_tick(elapsed).await;
                 }
+                _ = pause_check.tick() => self.check_paused().await,
             }
         }
 
@@ -371,7 +437,7 @@ impl Controller {
         (0..net::MEDIA_PORT_COUNT).find(|slot| !self.viewers.values().any(|v| v.media_slot == Some(*slot)))
     }
 
-    async fn add_viewer(&mut self, id: GuestId, name: Option<String>) {
+    async fn add_viewer(&mut self, id: GuestId, name: Option<String>, photo: Option<String>) {
         let name = name.unwrap_or_else(|| format!("Espectador {}", id + 1));
         if let Err(e) = self.ensure_pipelines().await {
             self.emit(BroadcastEvent::Warning { message: format!("Não foi possível iniciar a captura: {e}") });
@@ -389,9 +455,27 @@ impl Controller {
             shared.clone(),
             self.ended_tx.clone(),
         ));
-        self.viewers.insert(id, Viewer { name: name.clone(), inbox, shared, media_slot, task });
+        self.viewers.insert(id, Viewer { name: name.clone(), photo: photo.clone(), inbox, shared, media_slot, task });
+        if self.paused {
+            // Joined while the window is minimized: show the pause at once.
+            self.send_state(Some(id));
+        }
+        // "Espectadores:" — the newcomer gets everyone's photo, everyone
+        // else gets the newcomer's, then all get the new list.
+        for (other, viewer) in &self.viewers {
+            if *other == id {
+                continue;
+            }
+            if let Some(p) = &viewer.photo {
+                send_relay(&self.signaling, id, &RelayPayload::Photo { id: *other, photo: p.clone() });
+            }
+            if let Some(p) = &photo {
+                send_relay(&self.signaling, *other, &RelayPayload::Photo { id, photo: p.clone() });
+            }
+        }
+        self.send_viewer_list();
         self.idle_since = None;
-        self.emit(BroadcastEvent::ViewerJoined { id, name });
+        self.emit(BroadcastEvent::ViewerJoined { id, name, photo });
     }
 
     fn remove_viewer(&mut self, id: GuestId) {
@@ -405,6 +489,8 @@ impl Controller {
                 task.abort();
             });
             self.emit(BroadcastEvent::ViewerLeft { id, name: viewer.name });
+            self.photo_resends.retain(|(to, owner), _| *to != id && *owner != id);
+            self.send_viewer_list();
             if self.viewers.is_empty() {
                 self.idle_since = Some(Instant::now());
             }
@@ -412,7 +498,9 @@ impl Controller {
     }
 
     async fn ensure_pipelines(&mut self) -> Result<(), String> {
-        if self.video.is_none() {
+        // A minimized window has nothing to capture (and Windows may refuse
+        // to start on it): wait until it's opened (see `check_paused`).
+        if self.video.is_none() && !capture::source_is_minimized(&self.settings.source) {
             let (settings, clock, control, stats, out) = (
                 self.settings.clone(),
                 self.clock,
@@ -428,10 +516,15 @@ impl Controller {
             self.video = Some(video);
             self.warned_source_closed = false;
         }
-        if self.settings.audio && self.audio.is_none() {
-            match pipeline::start_audio(self.settings.audio_device_id.clone(), self.clock, self.hub.audio.clone()) {
+        if let (Some(target), None) = (audio_target(&self.settings), &self.audio) {
+            let (clock, out) = (self.clock, self.hub.audio.clone());
+            let started = tokio::task::spawn_blocking(move || pipeline::start_audio(target, clock, out).map_err(|e| e.to_string()))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            match started {
                 Ok(audio) => self.audio = Some(audio),
-                Err(e) => self.emit(BroadcastEvent::Warning { message: format!("Áudio indisponível: {e}") }),
+                Err(e) => self.emit(BroadcastEvent::Warning { message: format!("Transmitindo sem som: {e}") }),
             }
         }
         Ok(())
@@ -460,7 +553,7 @@ impl Controller {
             || old.fps != settings.fps
             || old.bitrate_kbps != settings.bitrate_kbps
             || old.boost_performance != settings.boost_performance;
-        let audio_changed = old.audio != settings.audio || old.audio_device_id != settings.audio_device_id;
+        let audio_changed = audio_target(&old) != audio_target(&settings);
 
         if video_changed {
             if let Some(video) = self.video.take() {
@@ -479,7 +572,81 @@ impl Controller {
         }
     }
 
+    /// Pauses/resumes the broadcast as the shared window is minimized and
+    /// opened again.
+    async fn check_paused(&mut self) {
+        let paused = capture::source_is_minimized(&self.settings.source);
+        if paused == self.paused {
+            return;
+        }
+        self.paused = paused;
+        self.state_seq += 1;
+        self.state_changed_at = Instant::now();
+        self.hub.control.source_paused.store(paused, Ordering::Relaxed);
+        if !paused {
+            // Fresh picture for everyone the moment it's back.
+            self.hub.control.force_keyframe();
+        }
+        self.send_state(None);
+        self.emit(BroadcastEvent::SourcePaused { paused });
+        // Capture doesn't start on a minimized window (see
+        // `ensure_pipelines`): start it now that there's something to show.
+        if !paused && !self.viewers.is_empty() && self.video.is_none() {
+            if let Err(e) = self.ensure_pipelines().await {
+                self.emit(BroadcastEvent::Warning { message: format!("Não foi possível iniciar a captura: {e}") });
+            }
+        }
+    }
+
+    /// Sends every viewer the current "Espectadores:" list.
+    fn send_viewer_list(&self) {
+        let mut viewers: Vec<ViewerEntry> = self
+            .viewers
+            .iter()
+            .map(|(id, v)| ViewerEntry { id: *id, name: v.name.clone(), has_photo: v.photo.is_some() })
+            .collect();
+        viewers.sort_by_key(|v| v.id);
+        for id in self.viewers.keys() {
+            send_relay(&self.signaling, *id, &RelayPayload::Viewers { you: *id, viewers: viewers.clone() });
+        }
+    }
+
+    /// A viewer missed a photo (the pairing servers don't guarantee
+    /// delivery). At most once every 5 s per photo, per viewer.
+    fn resend_photo(&mut self, to: GuestId, owner: GuestId) {
+        let (Some(_), Some(Some(photo))) = (self.viewers.get(&to), self.viewers.get(&owner).map(|v| &v.photo)) else {
+            return;
+        };
+        let now = Instant::now();
+        if self.photo_resends.get(&(to, owner)).is_some_and(|t| now - *t < Duration::from_secs(5)) {
+            return;
+        }
+        self.photo_resends.insert((to, owner), now);
+        send_relay(&self.signaling, to, &RelayPayload::Photo { id: owner, photo: photo.clone() });
+    }
+
+    /// Tells one viewer (or all of them) whether the picture is paused.
+    fn send_state(&self, to: Option<GuestId>) {
+        let payload = RelayPayload::State { paused: self.paused, seq: self.state_seq };
+        for id in self.viewers.keys().filter(|id| to.is_none_or(|to| to == **id)) {
+            send_relay(&self.signaling, *id, &payload);
+        }
+    }
+
     async fn on_tick(&mut self, elapsed: Duration) {
+        self.ticks += 1;
+        // The pairing servers don't guarantee delivery: repeat the state
+        // every few seconds while paused, and for a little while after
+        // resuming, so nobody stays stuck on "Transmissão pausada".
+        let recent = self.state_changed_at.elapsed() < Duration::from_secs(10);
+        if (self.paused || (recent && self.state_seq > 0)) && self.ticks % 3 == 0 {
+            self.send_state(None);
+        }
+        // Same for the viewer list (small: names only).
+        if self.ticks % 5 == 0 {
+            self.send_viewer_list();
+        }
+
         // Per-viewer send rates, and the bitrate every connected viewer can
         // take (the shared encoder follows the slowest one).
         let secs = elapsed.as_secs_f64().max(0.001);
@@ -961,6 +1128,36 @@ mod tests {
         assert!(matches!(candidate, RelayPayload::IceCandidate(c) if c.sdp_mid.as_deref() == Some("0")));
     }
 
+    /// player.js reads exactly this shape for "Transmissão pausada".
+    #[test]
+    fn pause_state_reaches_the_player_in_its_shape() {
+        let state = serde_json::to_value(RelayPayload::State { paused: true, seq: 3 }).unwrap();
+        assert_eq!(state, serde_json::json!({"kind": "state", "paused": true, "seq": 3}));
+        let event = serde_json::to_value(BroadcastEvent::SourcePaused { paused: false }).unwrap();
+        assert_eq!(event, serde_json::json!({"type": "source_paused", "paused": false}));
+    }
+
+    /// player.js reads these shapes for "Espectadores:" and sends
+    /// "need_photo" back.
+    #[test]
+    fn viewer_list_and_photos_match_the_player() {
+        let list = RelayPayload::Viewers {
+            you: 2,
+            viewers: vec![ViewerEntry { id: 2, name: "Ana".into(), has_photo: true }],
+        };
+        assert_eq!(
+            serde_json::to_value(list).unwrap(),
+            serde_json::json!({"kind": "viewers", "you": 2, "viewers": [{"id": 2, "name": "Ana", "hasPhoto": true}]})
+        );
+        let photo = RelayPayload::Photo { id: 2, photo: "data:image/jpeg;base64,AA==".into() };
+        assert_eq!(
+            serde_json::to_value(photo).unwrap(),
+            serde_json::json!({"kind": "photo", "id": 2, "photo": "data:image/jpeg;base64,AA=="})
+        );
+        let need: RelayPayload = serde_json::from_value(serde_json::json!({"kind": "need_photo", "id": 5})).unwrap();
+        assert!(matches!(need, RelayPayload::NeedPhoto { id: 5 }));
+    }
+
     #[test]
     fn events_serialize_in_the_shape_the_ui_reads() {
         let internet = serde_json::to_value(BroadcastEvent::InternetAccess(net::InternetAccess::Open {
@@ -1004,7 +1201,7 @@ mod tests {
             BroadcastEvent::Stats(s) => println!("STATS {}", serde_json::to_string(&s).unwrap()),
             other => println!("EVENT {other:?}"),
         });
-        let broadcast = Broadcast::start(settings, "Teste".into(), None, events).await.unwrap();
+        let broadcast = Broadcast::start(settings, "Teste".into(), None, None, events).await.unwrap();
         println!("CODE {}", broadcast.info.code);
         println!("INFO {:?}", broadcast.info);
         let secs = std::env::var("SS_E2E_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(120);

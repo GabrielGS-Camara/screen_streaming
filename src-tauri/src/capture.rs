@@ -84,35 +84,126 @@ pub struct CapturableWindow {
     pub process_name: String,
     pub width: u32,
     pub height: u32,
+    /// Minimized to the taskbar: it can be picked; while it stays minimized
+    /// the broadcast is paused (Windows doesn't draw minimized windows).
+    pub minimized: bool,
 }
 
-/// Lists open windows that can be captured, for the "Uma janela" picker.
-/// Leaves out this app's own window and tiny helper windows nobody would
-/// want to share.
+/// Lists the windows that have a button on the taskbar — what people think
+/// of as "the open windows" — for the "Uma janela" picker. Leaves out this
+/// app's own window, invisible/background windows (hidden Store-app frames,
+/// the touch keyboard host, tray helpers), tool palettes and dialogs owned
+/// by another window.
 pub fn list_capturable_windows() -> Result<Vec<CapturableWindow>, BoxError> {
     let own_pid = std::process::id();
     let mut result = Vec::new();
     for window in Window::enumerate()? {
-        if !window.is_valid() || window.process_id().ok() == Some(own_pid) {
+        let hwnd = window.as_raw_hwnd();
+        if !taskbar::shows_on_taskbar(hwnd) || window.process_id().ok() == Some(own_pid) {
             continue;
         }
         let title = window.title().unwrap_or_default();
         if title.trim().is_empty() {
             continue;
         }
-        let (width, height) = (window.width().unwrap_or(0).max(0) as u32, window.height().unwrap_or(0).max(0) as u32);
-        if width < 120 || height < 80 {
+        let minimized = taskbar::is_minimized(hwnd);
+        let (width, height) = if minimized {
+            (0, 0)
+        } else {
+            (window.width().unwrap_or(0).max(0) as u32, window.height().unwrap_or(0).max(0) as u32)
+        };
+        if !minimized && (width < 120 || height < 80) {
             continue;
         }
-        result.push(CapturableWindow {
-            hwnd: window.as_raw_hwnd() as isize,
-            title,
-            process_name: window.process_name().unwrap_or_default(),
-            width,
-            height,
-        });
+        // Store apps (Configurações, Fotos…) are drawn inside a frame owned
+        // by ApplicationFrameHost.exe; name the app itself instead.
+        let process_name = taskbar::store_app_content(hwnd)
+            .map(|content| Window::from_raw_hwnd(content).process_name().unwrap_or_default())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| window.process_name().unwrap_or_default());
+        result.push(CapturableWindow { hwnd: hwnd as isize, title, process_name, width, height, minimized });
     }
     Ok(result)
+}
+
+/// True when the shared source is a window that is minimized right now:
+/// Windows doesn't draw it, so there's nothing to capture and viewers are
+/// shown "Transmissão pausada" until it's opened again.
+pub fn source_is_minimized(source: &CaptureSource) -> bool {
+    match source {
+        CaptureSource::Window { hwnd } => taskbar::is_minimized(*hwnd as *mut std::ffi::c_void),
+        CaptureSource::Monitor { .. } => false,
+    }
+}
+
+/// The process whose sound belongs to the window `hwnd` (for "só o som
+/// desta janela"). For a Store app that's the app inside the
+/// ApplicationFrameHost frame, not the frame's host process.
+pub fn window_audio_process(hwnd: isize) -> Option<u32> {
+    let hwnd = hwnd as *mut std::ffi::c_void;
+    let target = taskbar::store_app_content(hwnd).unwrap_or(hwnd);
+    Window::from_raw_hwnd(target).process_id().ok()
+}
+
+/// The same rules the Windows taskbar uses to decide which windows get a
+/// button.
+mod taskbar {
+    use std::ffi::c_void;
+
+    use windows::core::w;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    /// Visible, not "cloaked" (Windows keeps suspended Store apps and other
+    /// virtual-desktop windows around invisibly), and either marked as an
+    /// app window or an ordinary unowned window that isn't a tool palette.
+    pub fn shows_on_taskbar(hwnd: *mut c_void) -> bool {
+        let hwnd = HWND(hwnd);
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
+                return false;
+            }
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if ex_style & WS_EX_APPWINDOW.0 != 0 {
+                return true;
+            }
+            if ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+                return false;
+            }
+            GetWindow(hwnd, GW_OWNER).map_or(true, |owner| owner.is_invalid())
+        }
+    }
+
+    pub fn is_minimized(hwnd: *mut c_void) -> bool {
+        unsafe { IsIconic(HWND(hwnd)).as_bool() }
+    }
+
+
+
+    fn is_cloaked(hwnd: HWND) -> bool {
+        let mut cloaked: u32 = 0;
+        let ok = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        ok.is_ok() && cloaked != 0
+    }
+
+    /// For a Store app's frame window, the app's own window inside it.
+    pub fn store_app_content(hwnd: *mut c_void) -> Option<*mut c_void> {
+        unsafe { FindWindowExW(Some(HWND(hwnd)), None, w!("Windows.UI.Core.CoreWindow"), None) }
+            .ok()
+            .filter(|child| !child.is_invalid())
+            .map(|child| child.0)
+    }
 }
 
 /// One captured frame plus the moment it was captured (used for RTP
@@ -377,7 +468,7 @@ pub fn start_capture(source: &CaptureSource, params: CaptureParams, slot: Arc<Fr
         CaptureSource::Window { hwnd } => {
             let window = Window::from_raw_hwnd(*hwnd as *mut std::ffi::c_void);
             if !window.is_valid() {
-                return Err("a janela escolhida não existe mais — atualize a lista".into());
+                return Err("a janela escolhida foi fechada — escolha outra".into());
             }
             Handler::start_free_threaded(Settings::new(
                 window,
@@ -405,7 +496,7 @@ mod tests {
     fn lists_monitors_and_windows() {
         println!("{:#?}", list_monitors().unwrap());
         for w in list_capturable_windows().unwrap() {
-            println!("{:>10} {:>5}x{:<5} {:<24} {}", w.hwnd, w.width, w.height, w.process_name, w.title);
+            println!("{:>10} {:>5}x{:<5} {:<5} {:<24} {}", w.hwnd, w.width, w.height, w.minimized, w.process_name, w.title);
         }
     }
 

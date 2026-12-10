@@ -380,7 +380,9 @@ pub enum ClientMessage {
 /// What the broadcast controller hears.
 #[derive(Debug)]
 pub enum SignalingEvent {
-    Paired { guest_id: GuestId, name: Option<String> },
+    /// `photo`: the viewer's profile photo, already checked (see
+    /// `profile::checked_data_url`).
+    Paired { guest_id: GuestId, name: Option<String>, photo: Option<String> },
     Relay { guest_id: GuestId, payload: Value },
     PeerLeft { guest_id: GuestId },
 }
@@ -404,6 +406,7 @@ fn random_code() -> String {
 pub async fn host(
     max_viewers: Option<u32>,
     host_name: String,
+    host_photo: Option<String>,
 ) -> Result<(String, mpsc::UnboundedSender<ClientMessage>, mpsc::UnboundedReceiver<SignalingEvent>), BoxError> {
     let code = random_code();
     let keys = Arc::new(tokio::task::spawn_blocking({
@@ -449,12 +452,16 @@ pub async fn host(
                             next_id += 1;
                             by_viewer.insert(from.clone(), id);
                             viewer_of.insert(id, from.clone());
-                            endpoint.send(keys.viewer_topic(&from), json!({"t": "paired", "name": host_name}));
+                            endpoint.send(
+                                keys.viewer_topic(&from),
+                                json!({"t": "paired", "name": host_name, "photo": host_photo}),
+                            );
                             let name = body["name"].as_str()
                                 .map(|n| n.chars().filter(|c| !c.is_control()).take(40).collect::<String>())
                                 .map(|n| n.trim().to_owned())
                                 .filter(|n| !n.is_empty());
-                            let _ = events_tx.send(SignalingEvent::Paired { guest_id: id, name });
+                            let photo = body["photo"].as_str().and_then(crate::profile::checked_data_url);
+                            let _ = events_tx.send(SignalingEvent::Paired { guest_id: id, name, photo });
                         }
                         Some("relay") => {
                             if let Some(&id) = by_viewer.get(&from) {
@@ -535,14 +542,14 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn pairs_through_the_public_brokers() {
-        let (code, commands, mut events) = host(None, "Host".into()).await.expect("brokers reachable");
+        let (code, commands, mut events) = host(None, "Host".into(), None).await.expect("brokers reachable");
         let keys = Arc::new(RoomKeys::derive(&code));
         let viewer_id = "abc123".to_owned();
         let (viewer, mut viewer_inbox) = RelayEndpoint::start(keys.clone(), viewer_id.clone(), keys.viewer_topic(&viewer_id));
         assert!(viewer.wait_ready(Duration::from_secs(12)).await);
         viewer.send(keys.host_topic(), json!({"t": "join", "name": "Teste"}));
         let event = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap().unwrap();
-        let SignalingEvent::Paired { guest_id, name } = event else { panic!("{event:?}") };
+        let SignalingEvent::Paired { guest_id, name, .. } = event else { panic!("{event:?}") };
         assert_eq!(name.as_deref(), Some("Teste"));
         let (_, paired) = tokio::time::timeout(Duration::from_secs(10), viewer_inbox.recv()).await.unwrap().unwrap();
         assert_eq!(paired["t"], "paired");

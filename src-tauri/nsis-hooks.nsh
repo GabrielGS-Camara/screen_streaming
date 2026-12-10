@@ -1,3 +1,25 @@
+; Runs before the files are copied (NSIS_HOOK_PREINSTALL). Up to 1.0.3 the
+; app was called "screen_streaming" and installed into its own folder with
+; its own uninstall entry; 2.1 is "Screen Sharing" (same identifier, so the
+; user's settings carry over). Uninstall the old copy silently so people
+; don't end up with two apps and two desktop shortcuts. Its uninstaller also
+; removes the old "Screen Streaming" firewall rule; the app data stays.
+!macro NSIS_HOOK_PREINSTALL
+  Push $0
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\screen_streaming" "UninstallString"
+  StrCmp $0 "" nsis_hook_preinstall_done 0
+    ExecWait '$0 /S'
+    ; Desktop shortcuts with the old name would point at a deleted exe.
+    Delete "$DESKTOP\screen_streaming.lnk"
+    Delete "$DESKTOP\Screen Streaming.lnk"
+  nsis_hook_preinstall_done:
+  Pop $0
+  Push $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Streaming"'
+  Pop $0
+  Pop $0
+!macroend
+
 ; Runs after the installer finishes copying files (NSIS_HOOK_POSTINSTALL,
 ; see tauri.conf.json's bundle.windows.nsis.installerHooks). Verifies the
 ; FFmpeg DLLs the app links against at load time actually made it to disk.
@@ -52,7 +74,7 @@
   ; (huge number of apps depend on it), so this only actually runs the
   ; (~10-20s) installer when the registry key Microsoft itself documents
   ; for detecting it is missing, instead of unconditionally reinstalling
-  ; it on every "screen_streaming" install.
+  ; it on every install.
   Push $1
   Push $2
   ; The X64 runtime's key only ever lives in the 64-bit registry view —
@@ -93,16 +115,25 @@
   ; runs as administrator; otherwise it fails quietly and the app offers a
   ; "Liberar no firewall" button (one UAC prompt) instead.
   Push $3
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Streaming"'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Sharing"'
   Pop $3
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Screen Streaming" dir=in action=allow program="$INSTDIR\screen_streaming.exe" enable=yes profile=any'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Screen Sharing" dir=in action=allow program="$INSTDIR\Screen Sharing.exe" enable=yes profile=any'
   Pop $3
   Pop $3
 !macroend
 
+; The profile photo lives in "perfil" inside the install folder (see
+; src-tauri/src/profile.rs). An update runs this uninstaller with /UPDATE
+; ($UpdateMode = 1, a variable of Tauri's own template): keep the photo
+; then, remove it only on a real uninstall.
 !macro NSIS_HOOK_POSTUNINSTALL
   Push $0
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Streaming"'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Screen Sharing"'
   Pop $0
   Pop $0
+  IntCmp $UpdateMode 1 nsis_hook_keep_photo
+    Delete "$INSTDIR\perfil\foto.jpg"
+    RMDir "$INSTDIR\perfil"
+    RMDir "$INSTDIR"
+  nsis_hook_keep_photo:
 !macroend
