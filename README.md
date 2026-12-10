@@ -1,10 +1,8 @@
 # Screen Sharing
 
-> Até a versão 1.0.3 o app se chamava **Screen Streaming**.
-
 Aplicativo para Windows que mostra a sua tela (ou uma janela só) para outras
-pessoas pela internet. Foi feito para jogos, animes e filmes. Para alguém
-assistir, basta passar um código de 8 letras e números.
+pessoas pela internet. Foi feito para jogos, animes e filmes. Fácil de iniciar
+uma transmissão e de conectar à transmissão do seu amigo.
 
 ## O que dá para fazer
 
@@ -70,11 +68,6 @@ Você precisa de Windows 10 ou 11 e de internet nos dois computadores.
    **S** estatísticas · duplo clique: tela cheia.
 4. **Sair** encerra só a sua conexão.
 
-### Atualizações
-
-Quando sai uma versão nova, o app mostra "Nova versão disponível". Clique em
-**Atualizar agora**: ele baixa, instala e abre de novo sozinho.
-
 ### Se algo der errado
 
 - **Não conecta:** na primeira transmissão o Windows pode pedir permissão no
@@ -109,7 +102,7 @@ qualquer versão.
 **3. O que mandar** (é só copiar e colar):
 
 ```text
-Instala o Screen Sharing para a gente ver a tela um do outro:
+Link para baixar o Screen Sharing:
 https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Screen-Sharing-Setup.exe
 
 1. Abre o arquivo baixado (Screen-Sharing-Setup.exe, uns 73 MB).
@@ -118,10 +111,3 @@ https://github.com/GabrielGS-Camara/screen_streaming/releases/latest/download/Sc
 4. Para assistir: vai na aba "Assistir", cola o código de 8 letras que eu te mandar e clica em "Assistir".
 Novas versões chegam sozinhas, não precisa baixar de novo.
 ```
-
-**4. Quem tem a versão antiga** (Screen Streaming 1.0.x) precisa instalar
-pelo link uma vez, porque a versão antiga não sabe se atualizar. O instalador
-remove a versão antiga sozinho e mantém as configurações.
-
-**5. Daqui para frente:** quem já tem o app vê "Nova versão disponível" a
-cada versão nova e atualiza com um clique. Não precisa mandar nada.
