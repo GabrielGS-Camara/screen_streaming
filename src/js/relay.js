@@ -4,8 +4,9 @@
 // Both PCs connect *out* to public MQTT brokers over secure WebSocket and
 // talk through a room derived from the 8-character code. Every message is
 // encrypted (AES-256-GCM, key derived from the code with PBKDF2), sent
-// through every broker at once and deduplicated on arrival. Only the short
-// pairing goes through here; video and audio flow directly between the PCs.
+// through every broker at once and deduplicated on arrival. Only the pairing
+// and a few small session messages (pause, viewer list, profile photos) go
+// through here; video and audio flow directly between the PCs.
 //
 // Needs WebCrypto, i.e. a secure context: the app's own window
 // (tauri.localhost) and any https:// page qualify.

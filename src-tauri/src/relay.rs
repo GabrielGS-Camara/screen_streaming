@@ -13,13 +13,21 @@
 //! Privacy: the room name and an AES-256-GCM key are both derived from the
 //! code with PBKDF2; every message is encrypted. Other users of those
 //! public servers see neither the code, nor IP addresses, nor anything
-//! else. Only the short pairing goes through them — the video and audio
-//! go directly between the two PCs (WebRTC, also encrypted).
+//! else.
+//!
+//! What goes through them: the pairing (who joins, names and profile
+//! photos, the WebRTC offer/answer and network candidates) and, while the
+//! broadcast runs, a few small session messages (pause state, viewer list,
+//! photos of people who join later). Video and audio never do: they go
+//! directly between the two PCs (WebRTC, also encrypted).
 //!
 //! Messages inside the encrypted envelope `{id, from, body}`:
-//! - viewer -> broadcaster: `{t:"join", name}`, `{t:"relay", payload}`, `{t:"leave"}`
-//! - broadcaster -> viewer: `{t:"paired", name}`, `{t:"relay", payload}`, `{t:"end"}`,
+//! - viewer -> broadcaster: `{t:"join", name, photo?}`, `{t:"relay", payload}`, `{t:"leave"}`
+//! - broadcaster -> viewer: `{t:"paired", name, photo?}`, `{t:"relay", payload}`, `{t:"end"}`,
 //!   `{t:"error", code, message}`
+//! - `payload` (`RelayPayload` in broadcast.rs) by `kind`: `sdp` and
+//!   `ice_candidate` (WebRTC signaling, both ways); `state`, `viewers` and
+//!   `photo` (broadcaster -> viewer); `need_photo` (viewer -> broadcaster).
 //!
 //! The browser side (`src/js/relay.js`) implements the same protocol.
 
@@ -557,5 +565,46 @@ mod tests {
         let (_, relayed) = tokio::time::timeout(Duration::from_secs(10), viewer_inbox.recv()).await.unwrap().unwrap();
         assert_eq!(relayed["payload"]["kind"], "sdp");
         println!("brokers connected: {}", viewer.connected_brokers());
+    }
+
+    /// Profile photos ride along in "join"/"paired" and in relayed
+    /// messages (up to ~90 KB of data URL, `isPhoto` in avatar.js accepts
+    /// 140 000 characters): every public broker must take messages that big
+    /// without dropping them or the connection.
+    #[tokio::test]
+    #[ignore]
+    async fn photo_sized_messages_pass_every_broker() {
+        let mut tested = 0;
+        for url in BROKERS {
+            let topic = format!("{TOPIC_PREFIX}/selftest/{:016x}", rand::random::<u64>());
+            let (out_tx, out_rx) = broadcast::channel::<Outgoing>(4);
+            let (in_tx, mut in_rx) = mpsc::unbounded_channel();
+            let connected = Arc::new(AtomicUsize::new(0));
+            let task = tokio::spawn(run_broker(url, topic.clone(), out_rx, in_tx, connected.clone()));
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+            while connected.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            if connected.load(Ordering::SeqCst) == 0 {
+                // Down right now: the app copes (any one broker is enough),
+                // and size isn't what failed.
+                println!("{url}: unreachable right now, skipped");
+                drop(out_tx);
+                task.abort();
+                continue;
+            }
+            tested += 1;
+            // Sealed 140 000-character photo inside its JSON envelope.
+            let payload = Arc::new(vec![b'x'; 150_000]);
+            out_tx.send((topic, payload.clone())).unwrap();
+            let got = tokio::time::timeout(Duration::from_secs(10), in_rx.recv()).await;
+            let ok = matches!(&got, Ok(Some(p)) if p.len() == payload.len());
+            println!("{url}: delivered={ok}, still connected={}", connected.load(Ordering::SeqCst) == 1);
+            assert!(ok, "{url}: a photo-sized message did not come back");
+            assert_eq!(connected.load(Ordering::SeqCst), 1, "{url}: dropped the connection");
+            drop(out_tx);
+            let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+        }
+        assert!(tested > 0, "no broker reachable");
     }
 }

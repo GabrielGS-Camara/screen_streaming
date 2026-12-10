@@ -77,9 +77,12 @@ const PACING_BURST: usize = 24;
 const VIDEO_CHANNEL_FRAMES: usize = 120;
 const AUDIO_CHANNEL_PACKETS: usize = 100;
 
-/// One relayed signaling message, in the exact JSON shape browsers
-/// produce (`{kind:"sdp", type:"answer", sdp}` /
-/// `{kind:"ice_candidate", candidate, sdpMid, sdpMLineIndex, ...}`).
+/// One message relayed through the pairing servers (see relay.rs): WebRTC
+/// signaling, in the exact JSON shape browsers produce
+/// (`{kind:"sdp", type:"answer", sdp}` /
+/// `{kind:"ice_candidate", candidate, sdpMid, sdpMLineIndex, ...}`), and the
+/// broadcast's small session messages (pause, viewer list, photos), which
+/// src/js/player.js reads.
 ///
 /// SDP is rebuilt with `RTCSessionDescription::offer/answer` (never
 /// deserialized whole): that type's internal parsed cache is skipped by

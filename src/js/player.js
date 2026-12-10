@@ -2,7 +2,8 @@
 // (WebView2 inside the app, or Chrome/Edge/Firefox with viewer.html).
 // Shared by the app's "Assistir" tab and by viewer.html, so both behave
 // exactly the same. Pairing (finding the broadcaster by its code and
-// exchanging the connection details) goes through relay.js.
+// exchanging the connection details) goes through relay.js, as do the
+// broadcaster's small session messages (pause, viewer list, photos).
 //
 // Why native WebRTC instead of decoding in Rust (the old design): the
 // browser decodes H.264 on the GPU, has a real jitter buffer, recovers

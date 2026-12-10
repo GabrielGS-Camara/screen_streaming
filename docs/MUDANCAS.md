@@ -23,6 +23,17 @@
 - **Ícone do instalador:** o arquivo do instalador agora mostra o logo do app
   no Explorador, em vez do ícone padrão do NSIS.
 
+### 2.1.1 — revisão da arquitetura
+
+Nenhuma mudança de funcionamento; a primeira versão publicada da 2.1.
+- A descrição da arquitetura foi atualizada onde não batia mais com o app:
+  os servidores de pareamento levam, além do pareamento, as mensagens
+  pequenas da transmissão (pausa, lista de espectadores e fotos de perfil).
+  Vídeo e som continuam indo direto de um PC ao outro.
+- Novo teste manual (`photo_sized_messages_pass_every_broker`, em
+  `relay.rs`) que confere, nos servidores públicos de verdade, que
+  mensagens do tamanho de uma foto chegam sem derrubar a conexão.
+
 ### Foto de perfil
 
 - **Foto ao lado do nome**, no topo da janela (sem o texto "Seu nome" ao
@@ -98,9 +109,12 @@
 ---
 
 
-Este documento descreve a reformulação completa do app: o que é **novo**, o que
-**mudou** em relação a como era e o que foi **removido**. No fim há uma seção
-sobre o banco de dados, que não foi usado, e outra com limitações conhecidas.
+Daqui para baixo, o documento descreve a reformulação completa do app, a da
+versão 1.0: o que é **novo**, o que **mudou** em relação a como era e o que foi
+**removido**. No fim há uma seção sobre o banco de dados, que não foi usado, e
+outra com limitações conhecidas. O que mudou depois está nas seções de versão
+acima e vale por cima do que está aqui; em especial, a qualidade, que era fixa
+em 1080p60 na 1.0, voltou a ser escolhida por quem transmite na 2.1.
 
 ---
 
@@ -143,9 +157,12 @@ na prática fora da mesma rede.
    e Mosquitto. Os dois PCs se encontram numa "sala" nesses servidores.
 3. Cada mensagem vai pelos três servidores ao mesmo tempo, e as duplicadas são
    descartadas na chegada. Se um servidor cair ou ficar lento, nada muda.
-4. Nessa sala só trafega a conversa inicial, de poucos KB: a oferta e a
-   resposta do WebRTC e os endereços de rede. **Vídeo e áudio vão direto de um
-   PC para o outro**, sem passar por servidor.
+4. Nessa sala trafega a conversa inicial, de poucos KB: a oferta e a
+   resposta do WebRTC e os endereços de rede. Desde a 2.1, passam também
+   algumas mensagens pequenas da transmissão: o aviso de pausa, a lista de
+   espectadores e as fotos de perfil (cada foto vai uma vez para cada pessoa,
+   com até ~90 KB). **Vídeo e áudio vão direto de um PC para o outro**, sem
+   passar por servidor.
 
 **Privacidade.** O nome da sala e uma chave AES-256-GCM são derivados do código
 com PBKDF2-SHA256 (60.000 iterações). Toda mensagem é criptografada. Quem mais
@@ -162,6 +179,11 @@ código não consegue ler nem forjar mensagens.
   transmissão foi encerrada…".
 - O limite de espectadores é aplicado aqui: acima dele o espectador recebe a
   mensagem de "número máximo".
+- Desde a 2.1, `join` e `paired` levam também a foto de perfil, e quem
+  transmite manda pela sala o estado de pausa (`state`, repetido enquanto
+  pausado), a lista de espectadores (`viewers`, repetida a cada 5 s) e as
+  fotos (`photo`). Quem assiste pede de novo uma foto que não chegou
+  (`need_photo`).
 - Mensagens que chegam fora de ordem por servidores diferentes são tratadas. Os
   candidatos de rede que chegam antes da oferta ficam guardados e são aplicados
   depois.

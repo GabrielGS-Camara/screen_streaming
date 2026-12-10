@@ -119,8 +119,9 @@ Passo a passo:
   GPU, buffer anti-engasgo, recuperação de perdas).
 - **Pareamento:** o código de 8 caracteres vira o nome de uma sala e uma chave de
   criptografia; os dois PCs trocam os dados de conexão (criptografados) por
-  três servidores MQTT públicos ao mesmo tempo. Detalhes em
-  `src-tauri/src/relay.rs`.
+  três servidores MQTT públicos ao mesmo tempo. Por eles passam também as
+  mensagens pequenas da transmissão (pausa, lista de espectadores e fotos de
+  perfil); vídeo e som nunca. Detalhes em `src-tauri/src/relay.rs`.
 - **UI:** HTML/CSS/JS no WebView2.
 
 ## Desenvolvimento
