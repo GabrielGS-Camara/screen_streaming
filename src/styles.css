@@ -83,8 +83,22 @@ body {
   filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.35));
 }
 
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
 .brand-name {
   font-size: 15px;
+}
+
+/* Present but out of the way: small, muted and faded. */
+.brand-version {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  opacity: 0.6;
 }
 
 .tabs {
@@ -802,7 +816,7 @@ body {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 14px 0 0;
 }
@@ -1499,9 +1513,5 @@ body {
 
   .watch-layout.is-watching .watch-side {
     max-height: 32vh;
-  }
-
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

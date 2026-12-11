@@ -15,7 +15,10 @@
       <header class="app-header">
         <div class="brand">
           <img class="brand-mark" src="assets/logo.svg" alt="" width="28" height="28" />
-          <span class="brand-name">Screen Sharing</span>
+          <div class="brand-text">
+            <span class="brand-name">Screen Sharing</span>
+            <span class="brand-version" id="app-version" hidden></span>
+          </div>
         </div>
         <nav class="tabs" role="tablist" aria-label="Modo">
           <button class="tab is-active" role="tab" aria-selected="true" data-tab="broadcast">
@@ -180,10 +183,8 @@
 
               <div class="only-live">
                 <div class="stat-grid" id="stat-grid">
-                  <div class="stat"><dt>Resolução</dt><dd id="stat-resolution">—</dd></div>
                   <div class="stat"><dt>FPS</dt><dd id="stat-fps">—</dd></div>
                   <div class="stat"><dt>Taxa</dt><dd id="stat-bitrate">—</dd></div>
-                  <div class="stat"><dt>Codificador</dt><dd id="stat-encoder">—</dd></div>
                 </div>
 
                 <div class="viewers">

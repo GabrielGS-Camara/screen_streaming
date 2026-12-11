@@ -186,22 +186,6 @@
   accent-color: #9587ff;
 }
 
-.sp-mode select {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  cursor: pointer;
-}
-
-.sp-mode select option {
-  color: #000;
-}
-
 /* Narrow players (phones, small windows): compact controls; the volume
    slider goes (phones have volume keys; mute stays). */
 @container (max-width: 520px) {
@@ -218,11 +202,6 @@
 
   .sp-volume {
     display: none;
-  }
-
-  .sp-mode select {
-    padding: 5px 8px;
-    font-size: 12px;
   }
 
   .sp-stats {

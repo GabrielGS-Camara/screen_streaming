@@ -41,12 +41,6 @@ export function createPlayerView(container) {
       <button type="button" class="sp-btn" data-role="mute" title="Mudo (M)" aria-label="Mudo">🔊</button>
       <input type="range" class="sp-volume" data-role="volume" min="0" max="100" value="100" title="Volume (↑/↓)" aria-label="Volume" />
       <span class="sp-spacer"></span>
-      <label class="sp-mode" title="Fluidez: um pouco mais de atraso, imagem sem engasgos. Baixo atraso: o mais imediato possível.">
-        <select data-role="mode" aria-label="Modo de reprodução">
-          <option value="smooth">Fluidez</option>
-          <option value="low">Baixo atraso</option>
-        </select>
-      </label>
       <button type="button" class="sp-btn" data-role="stats-toggle" title="Estatísticas (S)" aria-label="Estatísticas">📊</button>
       <button type="button" class="sp-btn" data-role="fullscreen" title="Tela cheia (F)" aria-label="Tela cheia">⛶</button>
     </div>`;
@@ -61,7 +55,6 @@ export function createPlayerView(container) {
     controls: q('controls'),
     mute: q('mute'),
     volume: q('volume'),
-    mode: q('mode'),
     statsToggle: q('stats-toggle'),
     fullscreen: q('fullscreen'),
   };
@@ -69,7 +62,6 @@ export function createPlayerView(container) {
   const savedVolume = Number(localStorage.getItem('sp-volume') ?? 100);
   view.volume.value = String(savedVolume);
   view.video.volume = savedVolume / 100;
-  view.mode.value = localStorage.getItem('sp-mode') || 'smooth';
   view.stats.hidden = localStorage.getItem('sp-stats') !== '1';
 
   const syncMute = () => {
@@ -192,10 +184,6 @@ export class StreamPlayer {
     this.you = null;
     this.photos = new Map(); // viewer id → photo (data: URL)
     this.photoAsked = new Map(); // viewer id → when it was last asked for
-    view.mode.addEventListener('change', () => {
-      localStorage.setItem('sp-mode', view.mode.value);
-      this.applyLatencyMode();
-    });
   }
 
   status(state, text) {
@@ -413,15 +401,13 @@ export class StreamPlayer {
     });
   }
 
-  /** "Fluidez" keeps ~150 ms of buffer to absorb network hiccups (no
-   *  stutter); "Baixo atraso" asks for the minimum. */
+  /** Keeps ~150 ms of buffer to absorb network hiccups (no stutter). */
   applyLatencyMode() {
     if (!this.pc) return;
-    const low = this.view.mode.value === 'low';
     for (const receiver of this.pc.getReceivers()) {
       try {
-        if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = low ? 0 : 150;
-        if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = low ? 0 : 0.15;
+        if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 150;
+        if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0.15;
       } catch { /* not supported */ }
     }
   }

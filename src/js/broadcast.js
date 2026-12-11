@@ -80,7 +80,7 @@ function setLive(isLive) {
     $("firewall-card").hidden = true;
     $("viewer-list").innerHTML = "";
     $("net-status").innerHTML = "";
-    for (const id of ["stat-resolution", "stat-fps", "stat-bitrate", "stat-encoder"]) $(id).textContent = "—";
+    for (const id of ["stat-fps", "stat-bitrate"]) $(id).textContent = "—";
   }
 }
 
@@ -111,17 +111,13 @@ function renderNetwork(internet) {
 function renderStats(stats) {
   const p = stats.pipeline;
   if (p && p.encoder) {
-    $("stat-resolution").textContent = `${p.width}×${p.height}`;
     $("stat-fps").textContent = Math.round(p.fps);
     $("stat-bitrate").textContent = `${(p.bitrateKbps / 1000).toFixed(1)} Mb/s`;
     $("stat-bitrate").title = `Alvo: ${(p.targetBitrateKbps / 1000).toFixed(1)} Mbit/s`;
-    $("stat-encoder").textContent = encoderLabel(p.encoder);
-    $("stat-encoder").title = p.encoder;
   } else {
-    $("stat-resolution").textContent = "—";
     $("stat-fps").textContent = "—";
     $("stat-bitrate").textContent = "—";
-    $("stat-encoder").textContent = stats.viewers.length ? "iniciando…" : "em espera";
+    $("stat-bitrate").title = "";
   }
 
   const list = $("viewer-list");
@@ -145,14 +141,6 @@ function renderStats(stats) {
   }
   const n = stats.viewers.length;
   $("viewers-title").textContent = n === 0 ? "Ninguém assistindo ainda" : n === 1 ? "1 pessoa assistindo" : `${n} pessoas assistindo`;
-}
-
-function encoderLabel(name) {
-  if (name.includes("nvenc")) return "NVIDIA (GPU)";
-  if (name.includes("amf")) return "AMD (GPU)";
-  if (name.includes("qsv")) return "Intel (GPU)";
-  if (name.includes("mf")) return "Windows (GPU)";
-  return "Processador";
 }
 
 async function start() {

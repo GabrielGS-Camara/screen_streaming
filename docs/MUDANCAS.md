@@ -34,6 +34,17 @@ Nenhuma mudança de funcionamento; a primeira versão publicada da 2.1.
   `relay.rs`) que confere, nos servidores públicos de verdade, que
   mensagens do tamanho de uma foto chegam sem derrubar a conexão.
 
+### 2.1.2 — tela mais limpa
+
+- **Versão do app** aparece embaixo do nome, no topo da janela, pequena e
+  em cor apagada.
+- **Transmissão ao vivo:** os quadros de informação mostram só FPS e taxa.
+  Resolução e codificador saíram (a resolução escolhida continua nos botões
+  logo acima).
+- **Player:** saiu a escolha entre "Fluidez" e "Baixo atraso", que era
+  difícil de usar em tela cheia. O player fica sempre em "Fluidez" (~150 ms
+  de buffer, imagem sem engasgos).
+
 ### Foto de perfil
 
 - **Foto ao lado do nome**, no topo da janela (sem o texto "Seu nome" ao

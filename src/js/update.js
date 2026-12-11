@@ -2,12 +2,24 @@
 // (Rust: check_update / install_update in lib.rs) and offers a one-click
 // update. The installer closes the app and opens the new version by itself.
 
-import { invoke, listenTauriEvent } from "./tauri.js";
+import { invoke, listenTauriEvent, getAppVersion } from "./tauri.js";
 
 const FIRST_CHECK_MS = 4000;
 const RECHECK_MS = 6 * 60 * 60 * 1000; // the app can stay open in the tray for days
 
+/** The small "v2.1.1" under the app's name (stays hidden outside the app). */
+function showVersion() {
+  getAppVersion?.()
+    .then((version) => {
+      const label = document.querySelector("#app-version");
+      label.textContent = `v${version}`;
+      label.hidden = false;
+    })
+    .catch(() => {});
+}
+
 export function setupUpdate() {
+  showVersion();
   const bar = document.querySelector("#update-bar");
   const text = document.querySelector("#update-text");
   const now = document.querySelector("#update-now");

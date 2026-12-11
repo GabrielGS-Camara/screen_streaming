@@ -5,3 +5,5 @@
 export const invoke =
   window.__TAURI__?.core?.invoke ?? (async () => Promise.reject(new Error("fora do app")));
 export const listenTauriEvent = window.__TAURI__?.event?.listen;
+/** The installed app's version (from tauri.conf.json); undefined outside the app. */
+export const getAppVersion = window.__TAURI__?.app?.getVersion;
